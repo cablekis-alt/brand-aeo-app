@@ -7,7 +7,7 @@
  *   npx tsx scripts/verify-judge-shape.ts
  */
 import { parseJsonLoose } from '../server/jsonParse'
-import { isBrandMentionResult, isCitationResult, isFactCheckResult, isRecommendationOrderResult, judgeShapeError } from '../server/judgeShape'
+import { isBrandMentionResult, isCitationResult, isFactCheckResult, isRecommendationOrderResult, judgeShapeError, judgeWithRetry } from '../server/judgeShape'
 
 const checks: [string, boolean][] = []
 const ok = (label: string, cond: boolean) => checks.push([label, cond])
@@ -33,6 +33,38 @@ ok('사실성: claims 목록이어야 통과', isFactCheckResult({ claims: [] })
 // 4) 멈출 때 문구
 const err = judgeShapeError('mention', 'c1-010', 'gemini')
 ok('멈춤 문구: 판정 종류 · 엔진 · 질문 · 다시 측정 안내', err.message.includes('판정 응답 형식 오류(브랜드 언급)') && err.message.includes('gemini · c1-010') && err.message.includes('다시 측정'))
+
+ok('멈춤 문구: 빈 답이면 「판정 응답 없음」 · 횟수', judgeShapeError('fact', 'v6-009', 'perplexity', 'empty', 3).message.startsWith('판정 응답 없음(사실성) — 판정 엔진이 3번 모두 답을 주지 않았습니다'))
+
+// 5) 다시 묻기 — 빈 답 · 형식 불일치는 쉬고 다시, 끝내 안 되면 사실성은 판정 없음 · 나머지는 멈춤(2026-11-29 v0.4.94 사실성 빈 답으로 측정 멈춤)
+{
+  const goodText = JSON.stringify(good)
+  const seq = (texts: string[]) => {
+    let i = 0
+    return async () => ({ text: texts[Math.min(i++, texts.length - 1)]! })
+  }
+  const slept: number[] = []
+  const quiet = { sleep: async (ms: number) => void slept.push(ms), warn: () => {} }
+  const r1 = await judgeWithRetry({ kind: 'mention', questionId: 'q', engine: 'gemini', ask: seq(['', truncated, goodText]), valid: isBrandMentionResult, ...quiet })
+  ok('다시 묻기: 빈 답 → 형식 불일치 → 정상이면 세 번째 답을 쓴다 · 호출 3건 모두 센다', r1.value.targetBrand.mentioned === true && r1.calls.length === 3 && !r1.fellBack)
+  ok('다시 묻기: 묻기 사이에 2초 · 5초 쉰다', slept.join() === '2000,5000')
+  const r2 = await judgeWithRetry({ kind: 'fact', questionId: 'v6-009', engine: 'perplexity', ask: seq(['']), valid: isFactCheckResult, fallback: { claims: [] }, ...quiet })
+  ok('다시 묻기: 사실성은 끝내 빈 답이면 판정 없음(주장 0건)으로 두고 멈추지 않는다', r2.fellBack && r2.value.claims.length === 0 && r2.calls.length === 3)
+  let thrown = ''
+  try {
+    await judgeWithRetry({ kind: 'mention', questionId: 'c1-010', engine: 'gemini', ask: seq(['']), valid: isBrandMentionResult, ...quiet })
+  } catch (e) {
+    thrown = (e as Error).message
+  }
+  ok('다시 묻기: 브랜드 언급은 끝내 빈 답이면 「판정 응답 없음」으로 멈춘다(안 불림으로 채우지 않음)', thrown.startsWith('판정 응답 없음(브랜드 언급)'))
+  let thrown2 = ''
+  try {
+    await judgeWithRetry({ kind: 'rank', questionId: 'c1-001', engine: 'openai', ask: seq(['{"x":1}']), valid: isRecommendationOrderResult, ...quiet })
+  } catch (e) {
+    thrown2 = (e as Error).message
+  }
+  ok('다시 묻기: 형식이 계속 틀리면 「판정 응답 형식 오류」로 멈춘다', thrown2.startsWith('판정 응답 형식 오류(추천 순위)'))
+}
 
 let failed = 0
 for (const [label, pass] of checks) {

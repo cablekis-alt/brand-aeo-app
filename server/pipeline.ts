@@ -23,7 +23,7 @@ import { nestedOwnedExclusions, urlOwnedBy } from '../src/lib/ownedEntry.js';
 import type { BrandMentionResult, CitationResult, FactCheckResult, RecommendationOrderResult } from './analysisTypes.js';
 import { collectLimit, collectRpm, mapWithConcurrency } from './concurrency.js';
 import { thoughtTokensOf } from './usageStats.js';
-import { isBrandMentionResult, isCitationResult, isFactCheckResult, isRecommendationOrderResult, JUDGE_KIND_LABEL, judgeShapeError, type JudgeKind } from './judgeShape.js';
+import { isBrandMentionResult, isCitationResult, isFactCheckResult, isRecommendationOrderResult, judgeWithRetry, type JudgeKind } from './judgeShape.js';
 import { engineKeyStatus, globalCollectEngines } from './engineKeys.js';
 import { MeasureCancelledError, throwIfMeasureCancelled, updateActiveMeasure, type EngineProgress } from './measureTracker.js';
 import { resolveCitationUrls } from './citationResolve.js';
@@ -525,25 +525,18 @@ async function analyzeRawCall(
 
   const startedAt = new Date().toISOString();
   const wallStart = performance.now();
-  // 판정 하나 — 답의 모양이 틀리면(칸 빠짐 · 끊김) 그 판정만 한 번 다시 묻고, 그래도 틀리면 알아볼 수 있는 문구로 멈춘다(judgeShape.ts).
-  // 다시 물은 호출도 사용량에 센다(calls).
+  // 판정 하나 — 답이 비었거나(호출 실패 · 거절 · 잘림) 모양이 틀리면(칸 빠짐) 잠깐 쉬고 다시 묻는다(최대 3번, judgeShape.ts).
+  // 끝내 안 되면: 사실성은 그 응답만 「판정 없음」(주장 0건 — 사실성 비율의 분모에 들지 않는다, 점수에는 안 들어가는 지표)으로 두고,
+  // 브랜드 언급 · 출처 · 추천 순위는 점수에 들어가므로 알아볼 수 있는 문구로 멈춘다(안 불림 · 인용 없음으로 채우지 않는다).
+  // 다시 물은 호출도 사용량 · 시간에 센다(calls).
   type JudgeOut = Awaited<ReturnType<typeof judge.call>>;
-  const judged = async <T>(kind: JudgeKind, prompt: Parameters<typeof judge.call>[0], valid: (v: unknown) => v is T) => {
-    const calls: JudgeOut[] = [];
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const out = await judge.call(prompt);
-      calls.push(out);
-      const parsed = parseJsonLoose<unknown>(out.text);
-      if (valid(parsed)) return { value: parsed, calls };
-      console.warn(`[pipeline] 판정 응답 형식이 맞지 않아${attempt === 0 ? ' 다시 묻습니다' : ' 멈춥니다'} (${JUDGE_KIND_LABEL[kind]} · ${call.engine} · ${call.questionId})`);
-    }
-    throw judgeShapeError(kind, call.questionId, call.engine);
-  };
+  const judged = <T>(kind: JudgeKind, prompt: Parameters<typeof judge.call>[0], valid: (v: unknown) => v is T, fallback?: T) =>
+    judgeWithRetry<JudgeOut, T>({ kind, questionId: call.questionId, engine: call.engine, ask: () => judge.call(prompt), valid, fallback });
   const [mentionJ, citationJ, rankJ, factJ] = await Promise.all([
     judged('mention', buildBrandMentionPrompt(brand, call.rawText), isBrandMentionResult),
     citationPrompt ? judged('citation', citationPrompt, isCitationResult) : Promise.resolve(null),
     judged('rank', buildRecommendationOrderPrompt(brand, call.rawText, rankingEntities), isRecommendationOrderResult),
-    tenant.factGraph.length > 0 ? judged('fact', buildFactCheckPrompt(brand, call.rawText, tenant.factGraph), isFactCheckResult) : Promise.resolve(null),
+    tenant.factGraph.length > 0 ? judged('fact', buildFactCheckPrompt(brand, call.rawText, tenant.factGraph), isFactCheckResult, { claims: [] }) : Promise.resolve(null),
   ]);
   const wallMs = Math.round(performance.now() - wallStart);
   const latencyOf = (calls: JudgeOut[]) => (calls.some((c) => typeof c.latencyMs === 'number') ? calls.reduce((t, c) => t + (c.latencyMs ?? 0), 0) : null);
