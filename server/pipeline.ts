@@ -23,6 +23,7 @@ import { nestedOwnedExclusions, urlOwnedBy } from '../src/lib/ownedEntry.js';
 import type { BrandMentionResult, CitationResult, FactCheckResult, RecommendationOrderResult } from './analysisTypes.js';
 import { collectLimit, collectRpm, mapWithConcurrency } from './concurrency.js';
 import { thoughtTokensOf } from './usageStats.js';
+import { isBrandMentionResult, isCitationResult, isFactCheckResult, isRecommendationOrderResult, JUDGE_KIND_LABEL, judgeShapeError, type JudgeKind } from './judgeShape.js';
 import { engineKeyStatus, globalCollectEngines } from './engineKeys.js';
 import { MeasureCancelledError, throwIfMeasureCancelled, updateActiveMeasure, type EngineProgress } from './measureTracker.js';
 import { resolveCitationUrls } from './citationResolve.js';
@@ -524,15 +525,28 @@ async function analyzeRawCall(
 
   const startedAt = new Date().toISOString();
   const wallStart = performance.now();
-  const [mentionRaw, citationRaw, rankRaw, factRaw] = await Promise.all([
-    judge.call(buildBrandMentionPrompt(brand, call.rawText)),
-    citationPrompt ? judge.call(citationPrompt) : Promise.resolve(null),
-    judge.call(buildRecommendationOrderPrompt(brand, call.rawText, rankingEntities)),
-    tenant.factGraph.length > 0
-      ? judge.call(buildFactCheckPrompt(brand, call.rawText, tenant.factGraph))
-      : Promise.resolve(null),
+  // 판정 하나 — 답의 모양이 틀리면(칸 빠짐 · 끊김) 그 판정만 한 번 다시 묻고, 그래도 틀리면 알아볼 수 있는 문구로 멈춘다(judgeShape.ts).
+  // 다시 물은 호출도 사용량에 센다(calls).
+  type JudgeOut = Awaited<ReturnType<typeof judge.call>>;
+  const judged = async <T>(kind: JudgeKind, prompt: Parameters<typeof judge.call>[0], valid: (v: unknown) => v is T) => {
+    const calls: JudgeOut[] = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const out = await judge.call(prompt);
+      calls.push(out);
+      const parsed = parseJsonLoose<unknown>(out.text);
+      if (valid(parsed)) return { value: parsed, calls };
+      console.warn(`[pipeline] 판정 응답 형식이 맞지 않아${attempt === 0 ? ' 다시 묻습니다' : ' 멈춥니다'} (${JUDGE_KIND_LABEL[kind]} · ${call.engine} · ${call.questionId})`);
+    }
+    throw judgeShapeError(kind, call.questionId, call.engine);
+  };
+  const [mentionJ, citationJ, rankJ, factJ] = await Promise.all([
+    judged('mention', buildBrandMentionPrompt(brand, call.rawText), isBrandMentionResult),
+    citationPrompt ? judged('citation', citationPrompt, isCitationResult) : Promise.resolve(null),
+    judged('rank', buildRecommendationOrderPrompt(brand, call.rawText, rankingEntities), isRecommendationOrderResult),
+    tenant.factGraph.length > 0 ? judged('fact', buildFactCheckPrompt(brand, call.rawText, tenant.factGraph), isFactCheckResult) : Promise.resolve(null),
   ]);
   const wallMs = Math.round(performance.now() - wallStart);
+  const latencyOf = (calls: JudgeOut[]) => (calls.some((c) => typeof c.latencyMs === 'number') ? calls.reduce((t, c) => t + (c.latencyMs ?? 0), 0) : null);
 
   /*
    * 판정 사용량 — 실제로 부른 호출만 센다.
@@ -542,7 +556,7 @@ async function analyzeRawCall(
    * 합계(tokenUsage)와 입출력을 따로 더하는 이유는, 엔진에 따라 분리 값을 못 주는 경우에도
    * 합계는 남기기 위해서다.
    */
-  const judgeCalls = [mentionRaw, citationRaw, rankRaw, factRaw].filter((r) => r !== null);
+  const judgeCalls = [mentionJ, citationJ, rankJ, factJ].flatMap((j) => j?.calls ?? []);
   const judgeEngine = usedJudgeEngineId();
   const judgeUsage: JudgeUsage = {
     engine: judgeEngine,
@@ -555,10 +569,10 @@ async function analyzeRawCall(
     thoughtTokens: judgeCalls.reduce((a, r) => a + thoughtTokensOf({ engine: judgeEngine, ...r }), 0),
   };
 
-  const mention = parseJsonLoose<BrandMentionResult>(mentionRaw.text);
-  const citation = citationRaw ? parseJsonLoose<CitationResult>(citationRaw.text) : null;
-  const rank = parseJsonLoose<RecommendationOrderResult>(rankRaw.text);
-  const fact = factRaw ? parseJsonLoose<FactCheckResult>(factRaw.text) : null;
+  const mention: BrandMentionResult = mentionJ.value;
+  const citation: CitationResult | null = citationJ?.value ?? null;
+  const rank: RecommendationOrderResult = rankJ.value;
+  const fact: FactCheckResult | null = factJ?.value ?? null;
   const factualityClaims: FactClaimDetail[] = (fact?.claims ?? []).map((c) => ({
     claimText: c.claimText,
     claimType: c.claimType,
@@ -567,17 +581,17 @@ async function analyzeRawCall(
     factGraphValue: c.factGraphValue,
   }));
 
-  const mentioned = mention?.targetBrand.mentioned ?? false;
-  const targetCount = mention?.targetBrand.mentionCount ?? 0;
-  const competitorMentions: CompetitorMentionDetail[] = (mention?.competitorMentions ?? []).map((c) => ({
+  const mentioned = mention.targetBrand.mentioned;
+  const targetCount = mention.targetBrand.mentionCount ?? 0;
+  const competitorMentions: CompetitorMentionDetail[] = (mention.competitorMentions ?? []).map((c) => ({
     name: c.name,
-    mentionCount: c.mentionCount,
-    sentences: c.mentions.map((m) => ({ sentence: m.sentence, sentiment: m.sentiment })),
+    mentionCount: c.mentionCount ?? 0,
+    sentences: (c.mentions ?? []).map((m) => ({ sentence: m.sentence, sentiment: m.sentiment })),
   }));
   const competitorTotal = competitorMentions.reduce((sum, c) => sum + c.mentionCount, 0);
   const totalMentions = targetCount + competitorTotal;
 
-  const brandRankEntry = rank?.ranking.find((r) => r.entity === tenant.brandName) ?? null;
+  const brandRankEntry = rank.ranking.find((r) => r.entity === tenant.brandName) ?? null;
   // 자사 주소 목록에 드는 주소는 판정 모델 답과 관계없이 자사다 — 같은 주소가 회차 안에서 자사 · 「알 수 없음」으로 갈리던 것을 막는다
   // (2026-11-25 스테이,머뭄 stay-web-mauve.vercel.app 4 · 9). 블로그 줄(blog.naver.com/아이디)은 그 아이디 글만(ownedEntry.ts).
   const citations = (citation?.citations ?? []).map((c) => ({
@@ -593,11 +607,11 @@ async function analyzeRawCall(
     engine: call.engine,
     callIndex: call.callIndex,
     mentioned,
-    mentionSentences: (mention?.targetBrand.mentions ?? []).map((m) => ({ sentence: m.sentence, sentiment: m.sentiment })),
+    mentionSentences: (mention.targetBrand.mentions ?? []).map((m) => ({ sentence: m.sentence, sentiment: m.sentiment })),
     competitorMentions,
     shareOfMention: totalMentions > 0 ? targetCount / totalMentions : 0,
     citations,
-    topRecommendation: rank?.topRecommendation ?? null,
+    topRecommendation: rank.topRecommendation ?? null,
     brandRank: brandRankEntry?.rank ?? null,
     factualityClaims,
     factualitySupported: factualityClaims.filter((c) => c.verdict === 'supported').length,
@@ -608,10 +622,11 @@ async function analyzeRawCall(
       startedAt,
       wallMs,
       judgeMs: {
-        mention: mentionRaw.latencyMs ?? 0,
-        citation: citationRaw?.latencyMs ?? null,
-        rank: rankRaw.latencyMs ?? 0,
-        fact: factRaw?.latencyMs ?? null,
+        // 다시 물은 판정은 두 호출의 시간을 더한다.
+        mention: latencyOf(mentionJ.calls) ?? 0,
+        citation: citationJ ? latencyOf(citationJ.calls) : null,
+        rank: latencyOf(rankJ.calls) ?? 0,
+        fact: factJ ? latencyOf(factJ.calls) : null,
       },
     },
     judgeUsage,
