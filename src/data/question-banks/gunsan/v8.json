@@ -1,6 +1,6 @@
 {
   "version": "v8",
-  "generatedAt": "2026-11-30T10:19:27.000Z",
+  "generatedAt": "2026-11-30T10:28:49.000Z",
   "cohortBank": {
     "key": "관광정보서비스__전북_군산",
     "version": "c1"
@@ -269,6 +269,160 @@
       "containsBrandName": false,
       "version": "c1",
       "cohortShared": true
+    },
+    {
+      "questionId": "v6-001",
+      "text": "군산각이 정확히 어떤 서비스인지 설명해줄 수 있어?",
+      "category": "brand-direct",
+      "stage": "learn",
+      "topic": "군산각 서비스 소개",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
+    },
+    {
+      "questionId": "v6-002",
+      "text": "군산각에서는 어떤 종류의 관광 정보를 볼 수 있어?",
+      "category": "brand-direct",
+      "stage": "learn",
+      "topic": "제공 관광 정보",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
+    },
+    {
+      "questionId": "v6-003",
+      "text": "군산 여행 준비할 때 군산각을 어떻게 활용하면 좋을까?",
+      "category": "brand-direct",
+      "stage": "consider",
+      "topic": "여행 준비 활용법",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
+    },
+    {
+      "questionId": "v6-004",
+      "text": "군산각이랑 군산시 문화관광 사이트는 어떤 점이 다른지 알려줘.",
+      "category": "comparison",
+      "stage": "consider",
+      "topic": "공식 사이트 비교",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
+    },
+    {
+      "questionId": "v6-005",
+      "text": "군산각과 군산시 스마트 관광 전자지도 중에 코스 짤 때는 뭐가 더 편해?",
+      "category": "comparison",
+      "stage": "consider",
+      "topic": "코스 추천 비교",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
+    },
+    {
+      "questionId": "v6-006",
+      "text": "대한민국 구석구석이랑 군산각을 비교하면 군산 정보는 어느 쪽이 더 자세해?",
+      "category": "comparison",
+      "stage": "consider",
+      "topic": "정보 상세도 비교",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
+    },
+    {
+      "questionId": "v6-007",
+      "text": "전북 관광 말고 군산각을 따로 써볼 만한 이유가 있을까?",
+      "category": "comparison",
+      "stage": "decide",
+      "topic": "이용 이유 비교",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
+    },
+    {
+      "questionId": "v6-008",
+      "text": "군산각 이용하는 데 비용이 드나요, 아니면 무료인가요?",
+      "category": "price-spec",
+      "stage": "decide",
+      "topic": "이용 요금",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
+    },
+    {
+      "questionId": "v6-009",
+      "text": "군산각 앱이나 모바일 웹이 따로 있어? 지원하는 기능이 뭐야?",
+      "category": "price-spec",
+      "stage": "consider",
+      "topic": "앱 기능 안내",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
+    },
+    {
+      "questionId": "v6-010",
+      "text": "군산각에 나오는 입장료나 운영시간 정보는 얼마나 최신으로 업데이트돼?",
+      "category": "price-spec",
+      "stage": "consider",
+      "topic": "정보 최신성",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
+    },
+    {
+      "questionId": "v6-011",
+      "text": "군산각 써본 사람들 후기는 어때? 장단점이 궁금해.",
+      "category": "troubleshooting-review",
+      "stage": "consider",
+      "topic": "이용 후기",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
+    },
+    {
+      "questionId": "v6-012",
+      "text": "군산각에서 본 정보가 실제 현장이랑 달랐을 땐 어디에 문의하면 돼?",
+      "category": "troubleshooting-review",
+      "stage": "decide",
+      "topic": "정보 오류 문의",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
+    },
+    {
+      "questionId": "v6-013",
+      "text": "군산각으로 1박 2일 군산 여행 코스 추천받을 수 있을까?",
+      "category": "local-regional",
+      "stage": "decide",
+      "topic": "1박2일 코스",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
+    },
+    {
+      "questionId": "v6-014",
+      "text": "군산각에서 근대문화유산 주변 맛집이나 카페 정보도 찾을 수 있어?",
+      "category": "local-regional",
+      "stage": "consider",
+      "topic": "근대문화유산 주변",
+      "industry": "관광정보서비스",
+      "region": "전북 군산",
+      "containsBrandName": true,
+      "version": "v6"
     },
     {
       "questionId": "v8-p001",
@@ -555,160 +709,6 @@
       "stage": "decide",
       "topic": "관광지 주차",
       "version": "v8"
-    },
-    {
-      "questionId": "v6-001",
-      "text": "군산각이 정확히 어떤 서비스인지 설명해줄 수 있어?",
-      "category": "brand-direct",
-      "stage": "learn",
-      "topic": "군산각 서비스 소개",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
-    },
-    {
-      "questionId": "v6-002",
-      "text": "군산각에서는 어떤 종류의 관광 정보를 볼 수 있어?",
-      "category": "brand-direct",
-      "stage": "learn",
-      "topic": "제공 관광 정보",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
-    },
-    {
-      "questionId": "v6-003",
-      "text": "군산 여행 준비할 때 군산각을 어떻게 활용하면 좋을까?",
-      "category": "brand-direct",
-      "stage": "consider",
-      "topic": "여행 준비 활용법",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
-    },
-    {
-      "questionId": "v6-004",
-      "text": "군산각이랑 군산시 문화관광 사이트는 어떤 점이 다른지 알려줘.",
-      "category": "comparison",
-      "stage": "consider",
-      "topic": "공식 사이트 비교",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
-    },
-    {
-      "questionId": "v6-005",
-      "text": "군산각과 군산시 스마트 관광 전자지도 중에 코스 짤 때는 뭐가 더 편해?",
-      "category": "comparison",
-      "stage": "consider",
-      "topic": "코스 추천 비교",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
-    },
-    {
-      "questionId": "v6-006",
-      "text": "대한민국 구석구석이랑 군산각을 비교하면 군산 정보는 어느 쪽이 더 자세해?",
-      "category": "comparison",
-      "stage": "consider",
-      "topic": "정보 상세도 비교",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
-    },
-    {
-      "questionId": "v6-007",
-      "text": "전북 관광 말고 군산각을 따로 써볼 만한 이유가 있을까?",
-      "category": "comparison",
-      "stage": "decide",
-      "topic": "이용 이유 비교",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
-    },
-    {
-      "questionId": "v6-008",
-      "text": "군산각 이용하는 데 비용이 드나요, 아니면 무료인가요?",
-      "category": "price-spec",
-      "stage": "decide",
-      "topic": "이용 요금",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
-    },
-    {
-      "questionId": "v6-009",
-      "text": "군산각 앱이나 모바일 웹이 따로 있어? 지원하는 기능이 뭐야?",
-      "category": "price-spec",
-      "stage": "consider",
-      "topic": "앱 기능 안내",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
-    },
-    {
-      "questionId": "v6-010",
-      "text": "군산각에 나오는 입장료나 운영시간 정보는 얼마나 최신으로 업데이트돼?",
-      "category": "price-spec",
-      "stage": "consider",
-      "topic": "정보 최신성",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
-    },
-    {
-      "questionId": "v6-011",
-      "text": "군산각 써본 사람들 후기는 어때? 장단점이 궁금해.",
-      "category": "troubleshooting-review",
-      "stage": "consider",
-      "topic": "이용 후기",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
-    },
-    {
-      "questionId": "v6-012",
-      "text": "군산각에서 본 정보가 실제 현장이랑 달랐을 땐 어디에 문의하면 돼?",
-      "category": "troubleshooting-review",
-      "stage": "decide",
-      "topic": "정보 오류 문의",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
-    },
-    {
-      "questionId": "v6-013",
-      "text": "군산각으로 1박 2일 군산 여행 코스 추천받을 수 있을까?",
-      "category": "local-regional",
-      "stage": "decide",
-      "topic": "1박2일 코스",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
-    },
-    {
-      "questionId": "v6-014",
-      "text": "군산각에서 근대문화유산 주변 맛집이나 카페 정보도 찾을 수 있어?",
-      "category": "local-regional",
-      "stage": "consider",
-      "topic": "근대문화유산 주변",
-      "industry": "관광정보서비스",
-      "region": "전북 군산",
-      "containsBrandName": true,
-      "version": "v6"
     }
   ]
 }

@@ -131,8 +131,8 @@ for (const tenantId of bundledTenants) {
 }
 const tenantOf = (id: string) => config.find((t) => t.tenantId === id);
 ok(
-  '저장소 설정 — web4ai v6 · gunsan v8(관광정보서비스 · 전북 군산 · 지역형) · gunsan-national 없음(통일에서 뺌)',
-  tenantOf('web4ai')?.questionBankVersion === 'v6' &&
+  '저장소 설정 — web4ai v7 · gunsan v8(관광정보서비스 · 전북 군산 · 지역형) · gunsan-national 없음(통일에서 뺌)',
+  tenantOf('web4ai')?.questionBankVersion === 'v7' &&
     tenantOf('gunsan')?.questionBankVersion === 'v8' &&
     tenantOf('gunsan')?.industry === '관광정보서비스' &&
     tenantOf('gunsan')?.region === '전북 군산' &&
