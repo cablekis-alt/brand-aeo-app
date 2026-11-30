@@ -46,3 +46,37 @@ export function withoutProbes<T extends { questionId: string }>(
   const probes = probeIdsOf(questions)
   return analyses.filter((a) => !probes.has(a.questionId))
 }
+
+/** 점수에 세는 이름 없는 질문의 문장 집합. 은행이 없으면 null. */
+export function generalQuestionTexts(
+  bank: { questions: { category: QuestionCategory; text: string; probe?: boolean }[] } | null | undefined,
+): Set<string> | null {
+  if (!bank) return null
+  return new Set(bank.questions.filter(isScoredAgnostic).map((q) => q.text.trim()))
+}
+
+/**
+ * 두 브랜드의 이름 없는 질문 견주기(mine 쪽에서 본다).
+ *   same   — 문장까지 똑같다
+ *   extra  — 상대 질문을 모두 받았고 mine에만 n개가 더 있다(고객 브랜드 전용 질문 · 2026-11-02부터 점수에 셈)
+ *   fewer  — 상대가 mine 질문을 모두 받았고 상대에만 n개가 더 있다
+ *   differ — 서로 없는 질문이 있다(또는 한쪽이 비었다)
+ * extra · fewer는 공통 질문이 같으므로 「질문지 다름」이 아니다 — 공통 질문 기준으로 견주면 된다. 못 읽으면 null.
+ */
+export type QuestionMatch = { state: 'same' } | { state: 'extra' | 'fewer'; count: number } | { state: 'differ' }
+
+export function compareGeneralQuestions(mine: Set<string> | null, theirs: Set<string> | null): QuestionMatch | null {
+  if (!mine || !theirs) return null
+  if (mine.size === 0 || theirs.size === 0) return { state: 'differ' }
+  const mineOnly = [...mine].filter((t) => !theirs.has(t)).length
+  const theirsOnly = [...theirs].filter((t) => !mine.has(t)).length
+  if (mineOnly === 0 && theirsOnly === 0) return { state: 'same' }
+  if (theirsOnly === 0) return { state: 'extra', count: mineOnly }
+  if (mineOnly === 0) return { state: 'fewer', count: theirsOnly }
+  return { state: 'differ' }
+}
+
+/** 공통 질문이 같은가 — same · extra · fewer. 못 읽으면 null. */
+export function sameCommonQuestions(match: QuestionMatch | null): boolean | null {
+  return match === null ? null : match.state !== 'differ'
+}

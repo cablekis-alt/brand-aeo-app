@@ -21,7 +21,7 @@ import { useScorecards } from '../lib/useScorecards'
 import { useRunHistory } from '../lib/useRunHistory'
 import { kstStamp } from '../lib/runTrend'
 import { isOpenAction } from '../lib/gapActions'
-import { isProbe, isScoredAgnostic } from '../lib/questionScope'
+import { compareGeneralQuestions, generalQuestionTexts, isProbe, sameCommonQuestions, type QuestionMatch } from '../lib/questionScope'
 import { useGapActionPlan } from '../lib/useGapActionPlan'
 
 /** 5주 추이에 보이는 주 수. */
@@ -1062,25 +1062,22 @@ function CompareWithCustomer({
   // 같은 질문으로 쟀는지 — 버전 이름만으로는 모른다(W36은 브랜드마다 「v1」인데 질문 문장이 달랐다).
   // 브랜드 현황(server/portfolio.ts)과 같이 이름 없는 질문의 문장 집합을 견준다. 못 읽으면 다르다고 본다.
   const basisKey = competitor && mine ? `${competitor.tenantId}|${competitor.questionBankVersion}|${mine.tenantId}|${mine.questionBankVersion}` : ''
-  const [sameQuestions, setSameQuestions] = useState<{ key: string; same: boolean } | null>(null)
+  const [sameQuestions, setSameQuestions] = useState<{ key: string; match: QuestionMatch | null } | null>(null)
   useEffect(() => {
     if (!competitor || !mine || !competitor.questionBankVersion || !mine.questionBankVersion || !sameCohort(competitor, mine)) return
     let alive = true
-    // 실증 질문은 점수 밖이라 견주지 않는다 — 한쪽에만 덧붙였다고 「다른 질문지」가 되지 않게(server/portfolio.ts와 같은 규칙).
-    const general = (b: QuestionBank | null) => (b ? new Set(b.questions.filter(isScoredAgnostic).map((q) => q.text)) : null)
+    // 실증 질문은 점수 밖이라 견주지 않는다. 고객 브랜드만 전용 질문을 더 받은 것은 「다른 질문지」가 아니다 — 공통 질문이 같다
+    // (server/portfolio.ts · 보고서 비교 표와 같은 규칙, questionScope.ts).
     void Promise.all([
       loadQuestionBank(competitor.tenantId, competitor.questionBankVersion),
       loadQuestionBank(mine.tenantId, mine.questionBankVersion),
     ])
       .then(([a, b]) => {
-        const x = general(a)
-        const y = general(b)
-        const same = Boolean(x && y && x.size > 0 && x.size === y.size && [...x].every((t) => y.has(t)))
-        if (alive) setSameQuestions({ key: basisKey, same })
+        if (alive) setSameQuestions({ key: basisKey, match: compareGeneralQuestions(generalQuestionTexts(b), generalQuestionTexts(a)) })
       })
       .catch((err: unknown) => {
         console.error('[CompareWithCustomer] 질문지를 읽지 못해 다른 질문지로 봅니다', err)
-        if (alive) setSameQuestions({ key: basisKey, same: false })
+        if (alive) setSameQuestions({ key: basisKey, match: { state: 'differ' } })
       })
     return () => {
       alive = false
@@ -1108,7 +1105,10 @@ function CompareWithCustomer({
     { label: '언급률', them: competitor.mentionRate, us: mine.mentionRate, fmt: formatPct, scale: 1 },
     { label: '자사 인용률', them: competitor.brandOwnedCitationRate, us: mine.brandOwnedCitationRate, fmt: formatPct, scale: 1 },
   ]
-  const sameBasis = competitor.weekOf === mine.weekOf && sameQuestions?.key === basisKey && sameQuestions.same
+  const match = sameQuestions?.key === basisKey ? sameQuestions.match : undefined
+  const sameBasis = competitor.weekOf === mine.weekOf && match !== undefined && sameCommonQuestions(match) === true
+  // 고객 브랜드만 전용 질문을 더 받았다 — 공통 질문은 같지만 아래 값은 전용 질문까지 센 값이다.
+  const extraOnMine = sameBasis && match?.state === 'extra' ? match.count : 0
   const bar = (v: number | null, scale: number) => `${v === null ? 0 : Math.max(2, Math.min(100, Math.round((v / scale) * 100)))}%`
   return (
     <section className="dash-card cv-compare" aria-label={`${withParticle(customerName)} 비교`}>
@@ -1135,7 +1135,13 @@ function CompareWithCustomer({
           </div>
         ))}
       </div>
-      {(!competitor.questionBankVersion || !mine.questionBankVersion || (sameQuestions?.key === basisKey && !sameBasis)) && (
+      {extraOnMine > 0 && (
+        <p className="dash-caption cv-compare-note">
+          공통 질문은 같고 {customerName}만 전용 질문 {extraOnMine}개를 더 받았습니다 — 위 {customerName} 값은 전용 질문까지 센
+          값입니다. 공통 질문 기준 비교는 정기진단 보고서의 「같은 주 비교 그룹」 표에서 볼 수 있습니다.
+        </p>
+      )}
+      {(!competitor.questionBankVersion || !mine.questionBankVersion || (match !== undefined && !sameBasis)) && (
         <p className="dash-caption cv-compare-note">
           두 브랜드를 다른 주차나 다른 질문지로 쟀습니다 — 질문별 승패는 비교할 수 없습니다. 같은 코호트 질문지로 다시
           재면 같은 질문에서 누가 앞서는지 볼 수 있습니다.

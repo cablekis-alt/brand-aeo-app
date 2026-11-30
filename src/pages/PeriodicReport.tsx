@@ -523,7 +523,7 @@ export default function PeriodicReport() {
   const cohort = useMemo(
     () =>
       card && cohortLoaded && !cohortLoaded.error
-        ? cohortRows(card, cohortLoaded.members, { ...cohortLoaded.banks, [card.tenantId]: evidence?.bank ?? null })
+        ? cohortRows(card, cohortLoaded.members, { ...cohortLoaded.banks, [card.tenantId]: evidence?.bank ?? null }, evidence?.analyses)
         : null,
     [card, cohortLoaded, evidence],
   )

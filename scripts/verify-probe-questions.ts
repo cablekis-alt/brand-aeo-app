@@ -303,8 +303,9 @@ check(
 const reviewRival = { ...explainCard, tenantId: 'probe-rival', brandName: '가상 경쟁' } as WeeklyScorecard;
 const cohortOf = (selfBank: QuestionSpec[]) =>
   cohortRows(explainCard, [reviewRival], { 'probe-test': clientBank(selfBank), 'probe-rival': clientBank(bankBefore) }).find((r) => !r.isSelf);
-check('정기진단 비교 그룹: 실증을 덧붙여도 같은 질문', cohortOf(bankAfter)?.sameQuestions === true, String(cohortOf(bankAfter)?.sameQuestions));
-check('대조: probe 표시가 없으면 다른 질문(검사가 헛돌지 않음)', cohortOf(unflagged)?.sameQuestions === false, String(cohortOf(unflagged)?.sameQuestions));
+check('정기진단 비교 그룹: 실증을 덧붙여도 같은 질문', cohortOf(bankAfter)?.questionMatch?.state === 'same', JSON.stringify(cohortOf(bankAfter)?.questionMatch));
+// 2026-11-30부터 한쪽에만 질문이 더 있으면 「다름」이 아니라 「전용 +n」(공통 같음)이다 — 대조는 그 구분으로 본다.
+check('대조: probe 표시가 없으면 이 브랜드 전용 질문으로 셈(검사가 헛돌지 않음)', cohortOf(unflagged)?.questionMatch?.state === 'extra', JSON.stringify(cohortOf(unflagged)?.questionMatch));
 // 「틀림」 주장 — 카드의 환각 플래그처럼 실증 응답의 주장은 목록에 오르지 않는다(카드 건수 아래 목록이 건수와 맞게).
 const claim = { claimText: '가상 주장', claimType: 'other' as const, verdict: 'contradicted' as const, responseValue: '가', factGraphValue: '나' };
 const baseClaims = base.map((a) => (a.questionId === 'v5-003' ? { ...a, factualityClaims: [claim] } : a));
@@ -626,7 +627,8 @@ try {
   const pfAfter = await pfRow(bankAfter);
   check('portfolio: 실증을 덧붙여도 「질문지 다름」이 아님', pfAfter?.status === 'done', String(pfAfter?.status));
   const pfNaive = await pfRow(unflagged);
-  check('대조: probe 표시가 없으면 「질문지 다름」(검사가 헛돌지 않음)', pfNaive?.status === 'diff', String(pfNaive?.status));
+  // 2026-11-30부터 고객에게만 질문이 더 있으면 공통 질문이 같아 「질문지 다름」이 아니다(실증 표시가 없어도) — 대조가 아니라 그 규칙을 본다.
+  check('portfolio: 표시 없는 전용 질문이 더 있어도 「질문지 다름」이 아님', pfNaive?.status === 'done', String(pfNaive?.status));
 
   // ── 8. 인용 분해 · 인용 출처 · EEAT · 이름 넣은/없는 질문 언급률 ──────────────────
   const breakdownBefore = await getCitationBreakdown(beforeStore, 'probe-test', '2026-W44');

@@ -129,6 +129,48 @@ ok('코호트 조건: 판정 엔진 차이를 브랜드와 함께 · 질문지 �
 const qCheck = trustChecks(self, [self], [memberA, memberC], rows, null).find((c) => c.id === 'questions')!
 ok('같은 질문지: 다른 질문을 받은 브랜드(다)를 밝힌다', qCheck.status === 'warn' && qCheck.detail.startsWith('다은(는) 일반 질문이 다릅니다'))
 
+// 4-1) 이 브랜드만 전용 질문을 더 받은 주(2026-W49 스테이,머뭄: 공통 26 + 전용 24) — 「다름」이 아니고, 언급률 · 추천 순위는 공통 질문 기준
+const extraBank = {
+  questions: [
+    { questionId: 'c1', text: '질문1', category: 'category-agnostic' },
+    { questionId: 'c2', text: '질문2', category: 'category-agnostic' },
+    { questionId: 'v1', text: '전용1', category: 'category-agnostic' },
+    { questionId: 'v2', text: '브랜드 직접', category: 'brand-direct' },
+  ],
+} as unknown as QuestionBank
+const extraAnalyses = [
+  { questionId: 'c1', mentioned: true, brandRank: 1 },
+  { questionId: 'c1', mentioned: false, brandRank: null },
+  { questionId: 'c2', mentioned: true, brandRank: 3 },
+  { questionId: 'c2', mentioned: false, brandRank: 2 }, // 언급 안 된 응답의 순위는 세지 않는다(카드와 같은 규칙)
+  { questionId: 'v1', mentioned: false, brandRank: null },
+  { questionId: 'v1', mentioned: false, brandRank: null },
+  { questionId: 'v2', mentioned: true, brandRank: 1 }, // 이름 넣은 질문은 세지 않는다
+] as unknown as QuestionRepeatAnalysis[]
+const extraSelf = {
+  ...self,
+  mentionRate: 2 / 6,
+  avgRecommendationRank: 2,
+  rankedResponses: 2,
+  cohortRank: { position: 2, totalTenants: 2, members: [{ tenantId: 'me', aeoScore: 8 }, { tenantId: 'a', aeoScore: 19 }] },
+} as WeeklyScorecard
+const extraRows = cohortRows(extraSelf, [memberA], { me: extraBank, a: bankOf(['질문1', '질문2']) }, extraAnalyses)
+const extraMe = extraRows.find((r) => r.isSelf)!
+const extraA = extraRows.find((r) => r.tenantId === 'a')!
+ok('전용 질문 더: 상대 줄은 「다름」이 아님(공통 같음)', extraA.sameQuestions === true && extraA.questionMatch?.state === 'extra')
+ok('전용 질문 더: 공통 2 · 전용 1', extraMe.commonBasis?.questions === 2 && extraMe.commonBasis.extra === 1)
+ok('전용 질문 더: 언급률은 공통 질문 기준(2/4)', extraMe.mentionRate === 0.5)
+ok('전용 질문 더: 추천 순위는 언급된 공통 응답만(1 · 3 → 2.0위 2건)', extraMe.avgRank === 2 && extraMe.rankedResponses === 2)
+ok('전용 질문 더: 카드 전체 값은 all에 그대로', extraMe.commonBasis?.all.mentionRate === 2 / 6 && extraMe.commonBasis.all.avgRank === 2)
+const extraCheck = trustChecks(extraSelf, [extraSelf], [memberA], extraRows, null).find((c) => c.id === 'questions')!
+ok('전용 질문 더: 점검은 공통 질문 기준임을 밝힘', extraCheck.detail.includes('전용 질문 1개') && extraCheck.detail.includes('공통 질문 기준') && !extraCheck.detail.includes('다릅니다'))
+// 판정 기록이 없으면 카드 값 그대로(공통 기준을 지어내지 않는다)
+const noAnalyses = cohortRows(extraSelf, [memberA], { me: extraBank, a: bankOf(['질문1', '질문2']) }).find((r) => r.isSelf)!
+ok('전용 질문 더: 판정 기록이 없으면 카드 값 그대로', noAnalyses.commonBasis === undefined && noAnalyses.mentionRate === 2 / 6)
+// 상대가 서로 없는 질문을 받았으면 공통 기준을 만들지 않는다(다름은 그대로 경고)
+const extraMixed = cohortRows({ ...extraSelf, cohortRank: self.cohortRank }, [memberA, memberC], { me: extraBank, a: bankOf(['질문1', '질문2']), c: bankOf(['질문9']) }, extraAnalyses)
+ok('전용 질문 더 + 다름 섞임: 공통 기준 안 만듦 · 다름 유지', extraMixed.find((r) => r.isSelf)!.commonBasis === undefined && extraMixed.find((r) => r.tenantId === 'c')!.sameQuestions === false)
+
 // 5) 이 브랜드 응답 요약 — 은행을 못 읽으면 null(「불린 적 없음」으로 쓰지 않는다)
 const analyses = [
   { questionId: 'q0', engine: 'openai', mentioned: true, clarifying: false, factualityClaims: [] },

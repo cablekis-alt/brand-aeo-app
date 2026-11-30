@@ -2262,6 +2262,8 @@ tbody tr.selected {
 /* 보고서 본문의 비교 · 근거 표 — 이 브랜드 줄(표지 · 지표와 같은 값)은 옅게 칠한다. 종이는 칠이 빠지므로 이름을 굵게 둔다. */
 :is(.cohort-compare, .mention-section, .citation-top, .runs-section) tbody tr.self { background: var(--accent-soft); }
 :is(.cohort-compare, .mention-section, .citation-top, .site-breakdown, .runs-section) caption { text-align: left; }
+/* 이 브랜드가 전용 질문을 더 받은 주 — 공통 질문 기준 값 아래에 전용 질문까지 센 값을 작게. */
+.cohort-compare .cohort-all-basis { display: block; font-size: 0.8em; color: var(--muted); }
 /* 출처 절은 이름 없이 물은 질문 표와 모든 질문 표 두 장 — 사이를 띄운다. */
 .citation-top .table-wrap + .table-wrap { margin-top: 12px; }
 /* 자사 출처를 질문 종류로 나눈 표 — 합계 줄은 위와 굵은 선으로 가르고, 숫자 칸 머리도 오른쪽에 맞춘다. */

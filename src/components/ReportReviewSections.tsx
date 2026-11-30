@@ -73,6 +73,7 @@ export function TrustChecksBox({ checks, error }: { checks: TrustCheck[] | null;
 export function CohortCompareSection({ rows, weekOf, note }: { rows: CohortRow[]; weekOf: string; note?: string | null }) {
   const shown = rows.filter((r) => r.loaded)
   const hidden = rows.length - shown.length
+  const basis = rows.find((r) => r.isSelf)?.commonBasis
   return (
     <section className="cohort-compare">
       {/* 고객 종이에 실리는 절이라 「코호트」 대신 「비교 그룹」(상용화 UI 3차 결정 D6). */}
@@ -82,8 +83,12 @@ export function CohortCompareSection({ rows, weekOf, note }: { rows: CohortRow[]
           <caption className="muted">
             {weekLabel(weekOf)} 비교 그룹 {rows.length}곳
             {hidden > 0 && ` · 이번 주 기록을 읽지 못한 ${hidden}곳은 표에서 뺐습니다(순위는 ${rows.length}곳 기준)`} · 굵은 줄(이
-            브랜드)은 {weekLabel(weekOf)} 한 주의 값으로 아래 지표별 진단과 같습니다 · 언급률은 이름 없이 물은 질문의 응답 기준, 자사
-            인용률은 모든 질문 기준 · 추천 순위 괄호는 순위가 매겨진 응답 수(6건 미만이면 점수에 그만큼만)
+            브랜드)은 {weekLabel(weekOf)} 한 주의 값
+            {basis
+              ? `입니다 · 이 브랜드는 공통 질문 ${basis.questions}개에 전용 질문 ${basis.extra}개를 더 받아, 언급률 · 추천 순위는 비교 그룹과 같은 공통 질문 기준으로 맞췄습니다(아래 작은 글씨가 전용 질문까지 센 값으로 지표별 진단과 같음 · Brand AEO Score는 전용 질문까지 센 값)`
+              : '으로 아래 지표별 진단과 같습니다'}{' '}
+            · 언급률은 이름 없이 물은 질문의 응답 기준, 자사 인용률은 모든 질문 기준 · 추천 순위 괄호는 순위가 매겨진 응답 수(6건
+            미만이면 점수에 그만큼만)
           </caption>
           <thead>
             <tr>
@@ -105,12 +110,18 @@ export function CohortCompareSection({ rows, weekOf, note }: { rows: CohortRow[]
                   {r.position}
                 </td>
                 <td className="num">{r.score}</td>
-                <td className="num">{pct(r.mentionRate) ?? <Unknown />}</td>
-                <td className="num">{pct(r.ownedRate) ?? <Unknown />}</td>
-                <td className="num">{r.loaded ? formatRankWithCount(r.avgRank, r.rankedResponses) : <Unknown />}</td>
-                <td className="no-print">
-                  {r.isSelf ? '—' : r.sameQuestions === null ? <Unknown /> : r.sameQuestions ? '같음' : <strong>다름</strong>}
+                <td className="num">
+                  {pct(r.mentionRate) ?? <Unknown />}
+                  {r.commonBasis && <span className="cohort-all-basis">전체 {pct(r.commonBasis.all.mentionRate)}</span>}
                 </td>
+                <td className="num">{pct(r.ownedRate) ?? <Unknown />}</td>
+                <td className="num">
+                  {r.loaded ? formatRankWithCount(r.avgRank, r.rankedResponses) : <Unknown />}
+                  {r.commonBasis && (
+                    <span className="cohort-all-basis">전체 {formatRankWithCount(r.commonBasis.all.avgRank, r.commonBasis.all.rankedResponses)}</span>
+                  )}
+                </td>
+                <td className="no-print">{questionMatchText(r)}</td>
               </tr>
             ))}
           </tbody>
@@ -120,6 +131,17 @@ export function CohortCompareSection({ rows, weekOf, note }: { rows: CohortRow[]
       {note && <p className="hint">※ {note}</p>}
     </section>
   )
+}
+
+/** 질문지 칸 — 공통 질문이 같으면 「같음」, 전용 질문이 더 있으면 그 수를 밝힌다(「다름」은 서로 없는 질문이 있을 때만). */
+function questionMatchText(r: CohortRow) {
+  if (r.isSelf) return r.commonBasis ? `공통 ${r.commonBasis.questions} · 전용 +${r.commonBasis.extra}` : '—'
+  const m = r.questionMatch
+  if (m === null) return <Unknown />
+  if (m.state === 'same') return '같음'
+  if (m.state === 'extra') return '공통 같음'
+  if (m.state === 'fewer') return `공통 같음 · 그쪽 전용 +${m.count}`
+  return <strong>다름</strong>
 }
 
 /**

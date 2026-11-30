@@ -1,8 +1,7 @@
 import { compareConditions, conditionSummary, weeksBetween, type ConditionChange } from '../src/lib/comparability.js';
-import { isScoredAgnostic } from '../src/lib/questionScope.js';
+import { compareGeneralQuestions, generalQuestionTexts, sameCommonQuestions } from '../src/lib/questionScope.js';
 import type { WeeklyScorecard } from '../src/prompts/b8-report.js';
 import { getIsoWeekString } from '../src/prompts/isoWeek.js';
-import type { QuestionCategory } from '../src/prompts/types.js';
 import { pendingProfileEdit } from './brandProfileEditor.js';
 import { planCohortTargets } from './cohortPlan.js';
 import { pendingCompetitorEdit } from './competitorEditor.js';
@@ -92,17 +91,6 @@ export interface Portfolio {
   cohorts: PortfolioCohort[];
 }
 
-/**
- * 일반 질문 글 집합 — 보고서(src/lib/reviewReport.ts generalQuestionTexts)와 같은 기준. 실증 질문은 뺀다 — 덧붙인 브랜드만
- * 「질문지 다름」으로 뒤집히지 않게(코호트 경쟁사 은행에는 실증이 없다).
- */
-function generalTexts(bank: { questions: { category: QuestionCategory; text: string; probe?: boolean }[] } | null): Set<string> | null {
-  if (!bank) return null;
-  return new Set(bank.questions.filter(isScoredAgnostic).map((q) => q.text.trim()));
-}
-
-const sameSet = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((x) => b.has(x));
-
 function competitorPlanOf(t: TenantConfig, tenants: TenantConfig[]): PortfolioRow['competitorPlan'] {
   if (t.autoCohort === false || !t.competitors.length) return null;
   const { cap, entries } = planCohortTargets(t, tenants);
@@ -124,7 +112,7 @@ export async function buildPortfolio(tenants: TenantConfig[], store: ResultStore
     const version = card.questionBankVersion;
     if (!version) return Promise.resolve(null);
     const key = `${card.tenantId}|${version}`;
-    if (!bankCache.has(key)) bankCache.set(key, store.getQuestionBank(card.tenantId, version).then(generalTexts));
+    if (!bankCache.has(key)) bankCache.set(key, store.getQuestionBank(card.tenantId, version).then(generalQuestionTexts));
     return bankCache.get(key)!;
   };
 
@@ -181,9 +169,10 @@ export async function buildPortfolio(tenants: TenantConfig[], store: ResultStore
           let unknown = false;
           for (const m of members) {
             if (m.tenantId === last.tenantId) continue;
-            const theirs = await textsOf(m);
-            if (!mine || !theirs) unknown = true;
-            else if (!sameSet(mine, theirs)) diff = true;
+            // 공통 질문이 같으면(한쪽만 전용 질문을 더 받음) 「질문지 다름」이 아니다 — 보고서 비교 표와 같은 규칙(questionScope.ts).
+            const same = sameCommonQuestions(compareGeneralQuestions(mine, await textsOf(m)));
+            if (same === null) unknown = true;
+            else if (!same) diff = true;
           }
           status = diff ? 'diff' : unknown ? 'unknown' : last.weekOf === currentWeek ? 'done' : 'stale';
         }

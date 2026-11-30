@@ -1,7 +1,7 @@
 import type { WeeklyScorecard } from '../prompts/b8-report'
 import { comparableRun, compareConditions, runCountText, type ConditionChange } from './comparability'
 import { ENGINE_LABEL, OWNER_TYPE_LABEL, weekLabel } from './format'
-import { isScoredAgnostic, withoutProbes } from './questionScope'
+import { compareGeneralQuestions, generalQuestionTexts, isScoredAgnostic, sameCommonQuestions, withoutProbes, type QuestionMatch } from './questionScope'
 import type { PublishedHistory } from './api'
 import type { CitationBreakdownRow, QuestionBank, QuestionRepeatAnalysis } from './types'
 
@@ -40,8 +40,23 @@ export interface CohortRow {
   /** 평균 추천 순위와 순위 응답 수 — 점수 가중치 15인 지표(표기는 formatRankWithCount). */
   avgRank: number | null
   rankedResponses: number | null
-  /** 이 브랜드와 같은 일반 질문을 받았는지. 기록이나 은행을 읽지 못하면 null. */
+  /**
+   * 이 브랜드와 공통 일반 질문이 같은지 — 문장이 똑같거나, 한쪽이 상대 질문을 모두 받고 전용 질문을 더 받았으면 참이다.
+   * 기록이나 은행을 읽지 못하면 null.
+   */
   sameQuestions: boolean | null
+  /** 이 브랜드 쪽에서 본 질문지 견주기(같음 · 이 브랜드 전용 n개 더 · 그쪽 전용 n개 더 · 다름). 못 읽으면 null. */
+  questionMatch: QuestionMatch | null
+  /**
+   * 이 브랜드 줄만 — 이 브랜드가 전용 질문을 더 받아 언급률 · 추천 순위를 비교 그룹과 같은 공통 질문 기준으로 다시 센 값.
+   * mentionRate · avgRank · rankedResponses가 이 기준이고, 카드의 전체 값(전용 질문 포함)은 여기 all에 둔다. 해당 없으면 없음.
+   */
+  commonBasis?: {
+    /** 공통 질문 수 · 이 브랜드 전용 질문 수. */
+    questions: number
+    extra: number
+    all: { mentionRate: number; avgRank: number | null; rankedResponses: number | null }
+  }
   /** 그 주 기록을 읽었는지. */
   loaded: boolean
 }
@@ -89,19 +104,6 @@ const CLARIFYING_WARN = 0.2
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`
 const engineText = (c: WeeklyScorecard) => (c.enginesUsed ?? []).map((e) => ENGINE_LABEL[e] ?? e).join(' · ') || '기록 없음'
 
-/**
- * 은행의 일반 질문(브랜드 이름 없는 질문) 텍스트 집합. 은행이 없으면 null. 실증 질문은 넣지 않는다 — 점수에 세지 않는 문항이라,
- * 넣으면 실증을 덧붙인 브랜드만 코호트 다른 브랜드와 「같은 질문」이 아니게 된다(server/portfolio.ts와 같은 규칙).
- */
-function generalQuestionTexts(bank: QuestionBank | null | undefined): Set<string> | null {
-  if (!bank) return null
-  return new Set(bank.questions.filter(isScoredAgnostic).map((q) => q.text.trim()))
-}
-
-function sameSet(a: Set<string>, b: Set<string>): boolean {
-  return a.size === b.size && [...a].every((x) => b.has(x))
-}
-
 /** 표준 경쟁 랭킹(1-2-2-4) — 코호트 순위와 같은 규칙. */
 function positionOf(score: number, all: number[]): { position: number; tied: boolean } {
   return { position: all.filter((s) => s > score).length + 1, tied: all.filter((s) => s === score).length > 1 }
@@ -118,6 +120,8 @@ export function cohortRows(
   card: WeeklyScorecard,
   members: WeeklyScorecard[],
   banks: Record<string, QuestionBank | null>,
+  /** 이 브랜드의 그 주 판정 기록 — 전용 질문을 더 받았을 때 공통 질문 기준 값을 센다. 없으면 카드 값 그대로. */
+  selfAnalyses?: QuestionRepeatAnalysis[],
 ): CohortRow[] {
   const byId = new Map([card, ...members].map((c) => [c.tenantId, c]))
   const stored = card.cohortRank.members
@@ -128,15 +132,17 @@ export function cohortRows(
   if (!base.some((b) => b.tenantId === card.tenantId)) base.push({ tenantId: card.tenantId, score: card.aeoScore.current })
   const scores = base.map((b) => b.score)
   const selfGeneral = generalQuestionTexts(banks[card.tenantId])
-  return base
-    .map((b) => {
-      const c = byId.get(b.tenantId) ?? null
-      const general = c ? generalQuestionTexts(banks[b.tenantId]) : null
-      const { position, tied } = positionOf(b.score, scores)
-      return {
+  const rows = base.map((b) => {
+    const c = byId.get(b.tenantId) ?? null
+    const isSelf = b.tenantId === card.tenantId
+    const general = c ? generalQuestionTexts(banks[b.tenantId]) : null
+    const questionMatch = isSelf ? null : compareGeneralQuestions(selfGeneral, general)
+    const { position, tied } = positionOf(b.score, scores)
+    return {
+      row: {
         tenantId: b.tenantId,
         brandName: c?.brandName ?? b.tenantId,
-        isSelf: b.tenantId === card.tenantId,
+        isSelf,
         score: b.score,
         position,
         tied,
@@ -144,11 +150,56 @@ export function cohortRows(
         ownedRate: c ? c.brandOwnedCitationRate : null,
         avgRank: c ? c.avgRecommendationRank : null,
         rankedResponses: c ? (c.rankedResponses ?? null) : null,
-        sameQuestions: selfGeneral && general ? sameSet(selfGeneral, general) : null,
+        sameQuestions: isSelf ? null : sameCommonQuestions(questionMatch),
+        questionMatch,
         loaded: c !== null,
-      }
-    })
-    .sort((a, b) => a.position - b.position || Number(b.isSelf) - Number(a.isSelf))
+      } as CohortRow,
+      general,
+    }
+  })
+  const self = rows.find((r) => r.row.isSelf)
+  const common = self && selfGeneral && selfAnalyses ? commonBasisOf(rows, selfGeneral, banks[card.tenantId], selfAnalyses) : null
+  if (self && common) {
+    self.row.commonBasis = {
+      questions: common.questions,
+      extra: selfGeneral!.size - common.questions,
+      all: { mentionRate: card.mentionRate, avgRank: card.avgRecommendationRank, rankedResponses: card.rankedResponses ?? null },
+    }
+    self.row.mentionRate = common.mentionRate
+    self.row.avgRank = common.avgRank
+    self.row.rankedResponses = common.rankedResponses
+  }
+  return rows.map((r) => r.row).sort((a, b) => a.position - b.position || Number(b.isSelf) - Number(a.isSelf))
+}
+
+/**
+ * 이 브랜드만 전용 질문을 더 받았을 때(다른 브랜드 모두 같음 · 이 브랜드 전용 더) 공통 질문 기준 언급률 · 추천 순위 — 카드와 같은
+ * 규칙(server/aggregate.ts: 언급된 응답의 순위만 센다)으로 센다. 다른 브랜드와 「다름」 · 「그쪽 전용 더」가 섞여 있거나, 공통 질문
+ * 응답이 하나도 없으면 null(카드 값 그대로).
+ */
+function commonBasisOf(
+  rows: { row: CohortRow; general: Set<string> | null }[],
+  selfGeneral: Set<string>,
+  selfBank: QuestionBank | null | undefined,
+  analyses: QuestionRepeatAnalysis[],
+): { questions: number; mentionRate: number; avgRank: number | null; rankedResponses: number } | null {
+  const others = rows.filter((r) => !r.row.isSelf && r.row.questionMatch !== null)
+  if (others.length === 0 || !others.some((r) => r.row.questionMatch!.state === 'extra')) return null
+  if (!others.every((r) => r.row.questionMatch!.state === 'extra' || r.row.questionMatch!.state === 'same')) return null
+  const common = new Set([...selfGeneral].filter((t) => others.every((r) => r.general!.has(t))))
+  const byId = new Map((selfBank?.questions ?? []).map((q) => [q.questionId, q]))
+  const picked = analyses.filter((a) => {
+    const q = byId.get(a.questionId)
+    return q !== undefined && isScoredAgnostic(q) && common.has(q.text.trim())
+  })
+  if (picked.length === 0) return null
+  const ranks = picked.map((a) => (a.mentioned ? a.brandRank : null)).filter((r): r is number => r !== null)
+  return {
+    questions: common.size,
+    mentionRate: picked.filter((a) => a.mentioned).length / picked.length,
+    avgRank: ranks.length > 0 ? ranks.reduce((x, y) => x + y, 0) / ranks.length : null,
+    rankedResponses: ranks.length,
+  }
 }
 
 /**
@@ -428,12 +479,28 @@ export function trustChecks(
               status: 'warn',
               detail: `${unknown.map((r) => r.brandName).join(', ')}의 이번 주 기록이나 질문 은행을 읽지 못해 같은 질문을 받았는지 확인하지 못했습니다.`,
             }
-          : {
-              id: 'questions',
-              label: '같은 일반 질문',
-              status: 'ok',
-              detail: `코호트 ${cohort.length}곳이 같은 일반 질문${general ? ` ${general.questions}개` : ''}를 받았습니다.`,
-            },
+          : (() => {
+              const selfRow = cohort.find((r) => r.isSelf)
+              const extra = others.filter((r) => r.questionMatch?.state === 'extra')
+              const fewer = others.filter((r) => r.questionMatch?.state === 'fewer')
+              if (extra.length === 0 && fewer.length === 0) {
+                return {
+                  id: 'questions',
+                  label: '같은 일반 질문',
+                  status: 'ok' as const,
+                  detail: `코호트 ${cohort.length}곳이 같은 일반 질문${general ? ` ${general.questions}개` : ''}를 받았습니다.`,
+                }
+              }
+              const basis = selfRow?.commonBasis
+              const parts = [
+                basis
+                  ? `공통 일반 질문 ${basis.questions}개는 코호트 ${cohort.length}곳이 같고, 이 브랜드만 전용 질문 ${basis.extra}개를 더 받았습니다 — 비교 표의 언급률 · 추천 순위는 공통 질문 기준으로 맞춰 보였습니다.`
+                  : `공통 일반 질문은 코호트 ${cohort.length}곳이 같고, 한쪽이 전용 질문을 더 받았습니다.`,
+                fewer.length > 0 ? `${fewer.map((r) => r.brandName).join(', ')}은(는) 그쪽 전용 질문을 더 받았습니다.` : '',
+                'Brand AEO 점수는 전용 질문까지 센 값이라 순위는 참고용입니다.',
+              ]
+              return { id: 'questions', label: '같은 일반 질문', status: 'warn' as const, detail: parts.filter(Boolean).join(' ') }
+            })(),
     )
   }
 
