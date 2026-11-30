@@ -31,6 +31,9 @@ import { blobStoreEnabled, readOverlay, writeOverlay } from './tenantOverlay.js'
 import { baseFingerprint, recordCompetitorMeasurement } from './tenantCompetitorsStore.js';
 import type { FileResultStore } from './store.js';
 import type { TenantConfig } from './types.js';
+import { adviseBaseline, type BaselineAdvice } from '../src/lib/cohortBaseline.js';
+import { readCompetitorRefreshWeeks } from './competitorRefreshStore.js';
+import type { WeeklyScorecard } from '../src/prompts/b8-report.js';
 
 const SEED_LIVE: Record<string, { bank: string; an: string }> = {
   'example-brand': { bank: 'src/data/live-question-bank.json', an: 'src/data/live-question-analyses.json' },
@@ -173,6 +176,13 @@ export interface MeasurePreview {
   targets: { tenantId: string; brandName: string; reusable: boolean; reason: string | null }[];
   /** 「이 브랜드만」 때 함께 순위를 매길 이번 주 코호트 카드(자기 제외)와, 그 카드가 지금과 같은 도구로 잰 것인가. */
   peers: { tenantId: string; brandName: string; engines: string[]; judgeEngine: string | null; sameTools: boolean }[];
+  /**
+   * 경쟁사까지 함께 잴지 권장 — 처음 · 조건이 바뀜 · 다시 재는 주기가 지남이면 함께, 아니면 이 브랜드만(src/lib/cohortBaseline.ts
+   * adviseBaseline). 이 브랜드만 재면 순위는 같은 조건의 경쟁사 최근 기록으로 매겨진다.
+   */
+  baseline: BaselineAdvice;
+  /** 경쟁사 다시 재는 주기(주) — 없으면 null(조건이 바뀔 때만). */
+  refreshWeeks: number | null;
 }
 
 export async function measurePreview(tenant: TenantConfig, store: FileResultStore): Promise<MeasurePreview> {
@@ -206,7 +216,17 @@ export async function measurePreview(tenant: TenantConfig, store: FileResultStor
         sameTools: !enginesError && used.join(',') === engines.join(',') && c.judgeEngine === judgeEngine,
       };
     });
-  return { weekOf, engines, enginesError, judgeEngine, targets, peers };
+  // 경쟁사마다 이 코호트의 가장 최근 카드(이번 주 포함)와 이 브랜드의 가장 최근 카드로 권장 방식을 정한다.
+  const inCohort = (c: WeeklyScorecard) => c.industry === tenant.industry && c.region === tenant.region && c.weekOf <= weekOf;
+  const latestOf = async (tenantId: string) =>
+    (await store.getScorecardHistory(tenantId, Number.MAX_SAFE_INTEGER)).filter(inCohort).sort((a, b) => b.weekOf.localeCompare(a.weekOf))[0] ?? null;
+  const [anchor, peerCards, refreshWeeks] = await Promise.all([
+    latestOf(tenant.tenantId),
+    Promise.all(candidates.map(async (t) => ({ tenantId: t.tenantId, brandName: t.brandName, latest: await latestOf(t.tenantId) }))),
+    readCompetitorRefreshWeeks(tenant.tenantId),
+  ]);
+  const baseline = adviseBaseline({ weekOf, anchor, peers: peerCards, enginesNow: engines, judgeEngineNow: judgeEngine, refreshWeeks });
+  return { weekOf, engines, enginesError, judgeEngine, targets, peers, baseline, refreshWeeks };
 }
 
 type CohortKey = { industry: string; region: string; weekOf: string };

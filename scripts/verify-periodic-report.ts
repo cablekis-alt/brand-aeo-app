@@ -129,6 +129,20 @@ ok('코호트 조건: 판정 엔진 차이를 브랜드와 함께 · 질문지 �
 const qCheck = trustChecks(self, [self], [memberA, memberC], rows, null).find((c) => c.id === 'questions')!
 ok('같은 질문지: 다른 질문을 받은 브랜드(다)를 밝힌다', qCheck.status === 'warn' && qCheck.detail.startsWith('다은(는) 일반 질문이 다릅니다'))
 
+// 4-0) 경쟁사 기록 이어 쓰기 — 순위 목록의 weekOf가 줄 · 점검에 실린다(src/lib/cohortBaseline.ts)
+{
+  const carriedSelf = {
+    ...self,
+    weekOf: '2026-W42',
+    cohortRank: { position: 2, totalTenants: 2, members: [{ tenantId: 'me', aeoScore: 8 }, { tenantId: 'a', aeoScore: 19, weekOf: '2026-W40' }] },
+  } as WeeklyScorecard
+  const carriedRows = cohortRows(carriedSelf, [memberA], { me: bankOf(['질문1', '질문2']), a: bankOf(['질문1', '질문2']) })
+  ok('이어 쓰기: 이어 쓴 줄에만 기준 주차', carriedRows.find((r) => r.tenantId === 'a')?.basisWeekOf === '2026-W40' && carriedRows.find((r) => r.isSelf)?.basisWeekOf === null)
+  const baseline = trustChecks(carriedSelf, [carriedSelf], [memberA], carriedRows, null).find((c) => c.id === 'baseline')
+  ok('이어 쓰기: 점검에 브랜드 · 주차 · 몇 주 전', Boolean(baseline?.detail.includes('가(2026년 40주차)') && baseline.detail.includes('2주 전')))
+  ok('이어 쓰기: 이어 쓴 곳이 없으면 점검 줄 없음', !trustChecks(self, [self], [memberA, memberC], rows, null).some((c) => c.id === 'baseline'))
+}
+
 // 4-1) 이 브랜드만 전용 질문을 더 받은 주(2026-W49 스테이,머뭄: 공통 26 + 전용 24) — 「다름」이 아니고, 언급률 · 추천 순위는 공통 질문 기준
 const extraBank = {
   questions: [

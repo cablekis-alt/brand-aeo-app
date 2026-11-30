@@ -896,6 +896,7 @@ function LeaderRow({
             ),
           )}
         {m.laterWeek && <span className="chip info">{shortWeek(m.laterWeek)}에 다시 측정</span>}
+        {m.basisWeekOf && <span className="chip">{shortWeek(m.basisWeekOf)} 기록</span>}
       </span>
       <span className="pf-lb-act" role="cell">
         {current ? (

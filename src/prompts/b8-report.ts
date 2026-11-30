@@ -156,8 +156,11 @@ export interface WeeklyScorecard {
      * (실측: 성형외과·서울 강남이 W36 7개 → W37 5개) 순위만으로는 주차 간 비교가 성립하지 않는다.
      * 두 주에 모두 있는 브랜드끼리만 비교하려면 이 목록이 필요하다(src/lib/alerts.ts).
      * v0.1.44 이전 카드엔 없어 선택 필드다.
+     *
+     * weekOf는 그 브랜드를 그 주에 재지 않아 앞 주 카드를 이어 쓴 경우에만 있다(그 카드의 주차 — src/lib/cohortBaseline.ts).
+     * 없으면 이 카드와 같은 주에 잰 값이다.
      */
-    members?: { tenantId: string; aeoScore: number }[];
+    members?: { tenantId: string; aeoScore: number; weekOf?: string }[];
   };
   hallucinationFlags: string[]; // B5-D contradicted 주장 요약
   enginesUsed?: string[]; // 실제로 응답을 수집한 엔진(성공 호출 기준). 구버전 스코어카드엔 없을 수 있어 선택.

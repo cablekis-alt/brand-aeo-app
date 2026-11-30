@@ -605,6 +605,7 @@ try {
       scorecardIndex: async () => ({
         historyOf: (tenantId: string) => (tenantId === 'probe-test' ? [weekCard] : tenantId === 'probe-rival' ? [rivalCard] : []),
         cohort: () => [weekCard, rivalCard],
+        cohortBaseline: () => [weekCard, rivalCard],
       }),
       getQuestionBank: async (tenantId: string, version: string) => (version === VERSION ? bankFile(tenantId === 'probe-test' ? customerBank : bankBefore) : null),
     }) as unknown as ResultStore;

@@ -204,6 +204,8 @@ export interface RankingView {
       shareOfMention: number | null
       /** 전주 순위. 전주에 측정이 없거나 그때 없던 브랜드면 null — 0이나 '보합'으로 적지 않는다. */
       previousRank?: number | null
+      /** 그 주에 재지 않아 앞 주 카드를 이어 쓴 브랜드만 — 그 카드의 주차(src/lib/cohortBaseline.ts). */
+      weekOf?: string
     }[]
     /** 변동 계산에 쓴 전주. null이면 비교할 주차가 없다. */
     previousWeekOf?: string | null

@@ -21,6 +21,7 @@ import { useScorecards } from '../lib/useScorecards'
 import { useRunHistory } from '../lib/useRunHistory'
 import { kstStamp } from '../lib/runTrend'
 import { isOpenAction } from '../lib/gapActions'
+import { sameMeasureConditions } from '../lib/cohortBaseline'
 import { compareGeneralQuestions, generalQuestionTexts, isProbe, sameCommonQuestions, type QuestionMatch } from '../lib/questionScope'
 import { useGapActionPlan } from '../lib/useGapActionPlan'
 
@@ -1106,7 +1107,9 @@ function CompareWithCustomer({
     { label: '자사 인용률', them: competitor.brandOwnedCitationRate, us: mine.brandOwnedCitationRate, fmt: formatPct, scale: 1 },
   ]
   const match = sameQuestions?.key === basisKey ? sameQuestions.match : undefined
-  const sameBasis = competitor.weekOf === mine.weekOf && match !== undefined && sameCommonQuestions(match) === true
+  // 주차가 달라도 측정 조건이 같으면 견준다 — 경쟁사까지 함께 재는 것은 처음과 조건이 바뀔 때뿐이다(src/lib/cohortBaseline.ts).
+  const sameWeekOrConditions = competitor.weekOf === mine.weekOf || sameMeasureConditions(competitor, mine)
+  const sameBasis = sameWeekOrConditions && match !== undefined && sameCommonQuestions(match) === true
   // 고객 브랜드만 전용 질문을 더 받았다 — 공통 질문은 같지만 아래 값은 전용 질문까지 센 값이다.
   const extraOnMine = sameBasis && match?.state === 'extra' ? match.count : 0
   const bar = (v: number | null, scale: number) => `${v === null ? 0 : Math.max(2, Math.min(100, Math.round((v / scale) * 100)))}%`
@@ -1135,6 +1138,12 @@ function CompareWithCustomer({
           </div>
         ))}
       </div>
+      {sameBasis && competitor.weekOf !== mine.weekOf && (
+        <p className="dash-caption cv-compare-note">
+          {competitor.brandName}은(는) {weekLabel(competitor.weekOf)}에 잰 기록입니다 — {customerName} 마지막 측정과 조건(수집 · 판정
+          엔진과 모델)이 같아 나란히 놓았습니다.
+        </p>
+      )}
       {extraOnMine > 0 && (
         <p className="dash-caption cv-compare-note">
           공통 질문은 같고 {customerName}만 전용 질문 {extraOnMine}개를 더 받았습니다 — 위 {customerName} 값은 전용 질문까지 센
@@ -1143,7 +1152,7 @@ function CompareWithCustomer({
       )}
       {(!competitor.questionBankVersion || !mine.questionBankVersion || (match !== undefined && !sameBasis)) && (
         <p className="dash-caption cv-compare-note">
-          두 브랜드를 다른 주차나 다른 질문지로 쟀습니다 — 질문별 승패는 비교할 수 없습니다. 같은 코호트 질문지로 다시
+          두 브랜드를 다른 조건이나 다른 질문지로 쟀습니다 — 질문별 승패는 비교할 수 없습니다. 같은 코호트 질문지로 다시
           재면 같은 질문에서 누가 앞서는지 볼 수 있습니다.
         </p>
       )}

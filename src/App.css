@@ -1153,6 +1153,20 @@
 .measure-plan-note.warn {
   color: var(--warn);
 }
+/* 경쟁사 기록 권장 · 다시 재는 주기 — 측정 방식 바로 아래. */
+.measure-baseline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+.measure-refresh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
 /* 측정 대상 고르기 — 누르면 업종별 패널(BrandPickerPanel, 스타일은 .bsw)이 열린다. */
 .measure-target {
   display: flex;
@@ -3968,6 +3982,14 @@ table.facts button.ghost:hover { color: var(--bad); border-color: var(--bad); }
 }
 .move-down {
   color: var(--bad);
+}
+
+/* 이번 주에 재지 않아 앞 주 기록을 이어 쓴 브랜드 — 이름 옆에 작게. */
+.rank-basis-week,
+.cohort-basis-week {
+  font-size: 0.8em;
+  color: var(--muted);
+  font-weight: 400;
 }
 
 /* 한 줄 결론 — 표 바로 아래에서 "그래서 뭘 고치나"에 답한다. */

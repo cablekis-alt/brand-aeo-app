@@ -156,6 +156,7 @@ import { addDeleteRequest, DELETE_QUEUE_SENTINEL } from './deleteRequests.js';
 import { demoQuestionBank, demoScorecardHistory } from './demoData.js';
 import { DemoResultStore } from './demoStore.js';
 import { measureAndBake, measurePreview } from './measureAndBake.js';
+import { normalizeRefreshWeeks, writeCompetitorRefreshWeeks } from './competitorRefreshStore.js';
 import { readLocalMeasures } from './localMeasureLog.js';
 import {
   MeasureCancelledError,
@@ -458,6 +459,28 @@ app.get('/api/tenants/:tenantId/measure-preview', async (req, res) => {
       return;
     }
     res.json(await measurePreview(tenant, store));
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// 경쟁사 다시 재는 주기(competitorRefreshStore.ts) — 측정 화면이 고친다. 고객 브랜드만. Express 전용(측정 화면은 데스크톱).
+app.put('/api/tenants/:tenantId/competitor-refresh', async (req, res) => {
+  const tenant = await findTenant(req.params.tenantId);
+  if (!tenant || tenant.cohortOnly) {
+    res.status(404).json({ error: `고객 브랜드가 아닙니다: ${req.params.tenantId}` });
+    return;
+  }
+  let weeks: number | null;
+  try {
+    weeks = normalizeRefreshWeeks((req.body as { weeks?: unknown } | undefined)?.weeks ?? null);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    return;
+  }
+  try {
+    await writeCompetitorRefreshWeeks(tenant.tenantId, weeks);
+    res.json({ tenantId: tenant.tenantId, weeks });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }

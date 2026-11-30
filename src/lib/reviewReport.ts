@@ -1,5 +1,5 @@
 import type { WeeklyScorecard } from '../prompts/b8-report'
-import { comparableRun, compareConditions, runCountText, type ConditionChange } from './comparability'
+import { comparableRun, compareConditions, runCountText, weeksBetween, type ConditionChange } from './comparability'
 import { ENGINE_LABEL, OWNER_TYPE_LABEL, weekLabel } from './format'
 import { compareGeneralQuestions, generalQuestionTexts, isScoredAgnostic, sameCommonQuestions, withoutProbes, type QuestionMatch } from './questionScope'
 import type { PublishedHistory } from './api'
@@ -57,6 +57,11 @@ export interface CohortRow {
     extra: number
     all: { mentionRate: number; avgRank: number | null; rankedResponses: number | null }
   }
+  /**
+   * 그 주에 재지 않아 같은 조건의 앞 주 기록을 이어 쓴 브랜드만 — 그 기록의 주차(순위 목록의 weekOf — src/lib/cohortBaseline.ts).
+   * 그 주에 잰 브랜드는 null.
+   */
+  basisWeekOf: string | null
   /** 그 주 기록을 읽었는지. */
   loaded: boolean
 }
@@ -127,9 +132,9 @@ export function cohortRows(
   const stored = card.cohortRank.members
   const base =
     stored && stored.length > 0
-      ? stored.map((m) => ({ tenantId: m.tenantId, score: m.aeoScore }))
-      : [...byId.values()].map((c) => ({ tenantId: c.tenantId, score: c.aeoScore.current }))
-  if (!base.some((b) => b.tenantId === card.tenantId)) base.push({ tenantId: card.tenantId, score: card.aeoScore.current })
+      ? stored.map((m) => ({ tenantId: m.tenantId, score: m.aeoScore, weekOf: m.weekOf ?? null }))
+      : [...byId.values()].map((c) => ({ tenantId: c.tenantId, score: c.aeoScore.current, weekOf: null as string | null }))
+  if (!base.some((b) => b.tenantId === card.tenantId)) base.push({ tenantId: card.tenantId, score: card.aeoScore.current, weekOf: null })
   const scores = base.map((b) => b.score)
   const selfGeneral = generalQuestionTexts(banks[card.tenantId])
   const rows = base.map((b) => {
@@ -152,6 +157,7 @@ export function cohortRows(
         rankedResponses: c ? (c.rankedResponses ?? null) : null,
         sameQuestions: isSelf ? null : sameCommonQuestions(questionMatch),
         questionMatch,
+        basisWeekOf: b.weekOf,
         loaded: c !== null,
       } as CohortRow,
       general,
@@ -536,6 +542,22 @@ export function trustChecks(
             detail: `코호트 모두 ${engineText(card)}로 쟀고 판정 엔진 · 모델${card.repeatsPerQuestion ? `·반복 횟수(질문당 ${card.repeatsPerQuestion}회)` : ''}도 같습니다.${unreadNote}`,
           },
     )
+  }
+
+  // 2-b) 이어 쓴 경쟁사 기록 — 경쟁사까지 함께 재는 것은 처음과 조건이 바뀔 때뿐이라(src/lib/cohortBaseline.ts), 그 주에 재지 않은
+  //      브랜드는 같은 조건의 앞 주 기록으로 순위를 매긴다. 어느 브랜드가 몇 주 전 값인지 밝힌다(조건은 위 「같은 측정 조건」이 본다).
+  const carriedRows = others.filter((r) => r.basisWeekOf)
+  if (carriedRows.length > 0) {
+    const oldest = carriedRows.map((r) => r.basisWeekOf!).sort()[0]!
+    const age = weeksBetween(oldest, card.weekOf)
+    checks.push({
+      id: 'baseline',
+      label: '경쟁사 기록 시점',
+      status: 'ok',
+      detail:
+        `${carriedRows.map((r) => `${r.brandName}(${weekLabel(r.basisWeekOf!)})`).join(', ')}은(는) 이번 주에 재지 않아 같은 조건으로 잰 ` +
+        `가장 최근 기록으로 비교했습니다${age ? ` — 가장 오래된 것이 ${age}주 전` : ''}.`,
+    })
   }
 
   // 3) 측정 횟수 — 한 번 잰 결과는 같은 설정에서도 몇 %p씩 흔들린다. 같은 조건으로 **연속해** 잰 주를 센다(앱 전체 규칙의

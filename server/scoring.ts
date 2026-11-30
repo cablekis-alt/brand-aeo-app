@@ -127,13 +127,17 @@ export function sameCohortRank(
     a.totalTenants === b.totalTenants &&
     (a.tiedCount ?? 1) === (b.tiedCount ?? 1) &&
     a.members.length === (b.members?.length ?? 0) &&
-    a.members.every((m, i) => m.tenantId === b.members?.[i]?.tenantId && m.aeoScore === b.members?.[i]?.aeoScore)
+    a.members.every(
+      (m, i) => m.tenantId === b.members?.[i]?.tenantId && m.aeoScore === b.members?.[i]?.aeoScore && m.weekOf === b.members?.[i]?.weekOf,
+    )
   );
 }
 
 export function computeCohortRank(
   tenantScore: number,
   cohortScorecards: WeeklyScorecard[],
+  /** 순위를 매기는 주. 주면 그 주가 아닌 카드(이어 쓴 카드)의 주차를 목록에 남긴다. */
+  weekOf?: string,
 ): NonNullable<WeeklyScorecard['cohortRank']> {
   const scores = cohortScorecards.map((s) => s.aeoScore.current);
   const position = scores.filter((s) => s > tenantScore).length + 1;
@@ -144,7 +148,7 @@ export function computeCohortRank(
     // tenantId로 정렬해 둔다 — 저장 순서가 readdir 순서에 흔들리지 않아야 sameCohortRank가
     // "달라졌다"고 오판해 매번 다시 쓰지 않는다.
     members: cohortScorecards
-      .map((s) => ({ tenantId: s.tenantId, aeoScore: s.aeoScore.current }))
+      .map((s) => ({ tenantId: s.tenantId, aeoScore: s.aeoScore.current, ...(weekOf && s.weekOf !== weekOf ? { weekOf: s.weekOf } : {}) }))
       .sort((a, b) => a.tenantId.localeCompare(b.tenantId)),
   };
 }

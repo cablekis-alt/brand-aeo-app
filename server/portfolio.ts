@@ -73,6 +73,8 @@ export interface CohortMember {
   competitor: boolean;
   /** 고객 브랜드인데 그 뒤 주차에 다시 쟀으면 그 주차 — 이 코호트는 지난 기록이라 세지 않는다. */
   laterWeek: string | null;
+  /** 이 주에 재지 않아 같은 조건의 앞 주 기록을 이어 쓴 곳 — 그 기록의 주차(src/lib/cohortBaseline.ts). 그 주에 쟀으면 null. */
+  basisWeekOf: string | null;
 }
 
 export interface PortfolioCohort {
@@ -154,7 +156,8 @@ export async function buildPortfolio(tenants: TenantConfig[], store: ResultStore
         // 직전 측정과 견줘도 되는가 — 앱 전체 규칙(comparability.ts). 바뀐 조건과 기록이 없어 확인할 수 없는 조건을 갈라 적는다.
         const diffs = prev ? compareConditions(prev, last) : [];
 
-        const members = index.cohort(last.industry, last.region, last.weekOf);
+        // 그 주에 재지 않은 경쟁사는 같은 조건의 앞 주 기록을 이어 쓴다(src/lib/cohortBaseline.ts) — 저장된 순위와 같은 집합.
+        const members = index.cohortBaseline(last.industry, last.region, last.weekOf);
         cohortCards.set(`${last.industry}|${last.region}|${last.weekOf}`, {
           industry: last.industry,
           region: last.region,
@@ -222,6 +225,7 @@ export async function buildPortfolio(tenants: TenantConfig[], store: ResultStore
           brandOwnedCitationRate: c.brandOwnedCitationRate,
           competitor,
           laterWeek: !competitor && latest && latest !== weekOf ? latest : null,
+          basisWeekOf: c.weekOf !== weekOf ? c.weekOf : null,
         };
       })
       .sort((a, b) => b.score - a.score || Number(a.competitor) - Number(b.competitor) || a.brandName.localeCompare(b.brandName, 'ko'));

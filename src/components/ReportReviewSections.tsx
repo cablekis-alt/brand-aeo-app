@@ -89,6 +89,7 @@ export function CohortCompareSection({ rows, weekOf, note }: { rows: CohortRow[]
               : '으로 아래 지표별 진단과 같습니다'}{' '}
             · 언급률은 이름 없이 물은 질문의 응답 기준, 자사 인용률은 모든 질문 기준 · 추천 순위 괄호는 순위가 매겨진 응답 수(6건
             미만이면 점수에 그만큼만)
+            {rows.some((r) => r.basisWeekOf) && ' · 「○주차 기록」이 붙은 곳은 이번 주에 재지 않아 같은 조건으로 잰 가장 최근 기록입니다'}
           </caption>
           <thead>
             <tr>
@@ -104,7 +105,10 @@ export function CohortCompareSection({ rows, weekOf, note }: { rows: CohortRow[]
           <tbody>
             {shown.map((r) => (
               <tr key={r.tenantId} className={r.isSelf ? 'self' : undefined}>
-                <td>{r.isSelf ? <strong>{r.brandName}</strong> : r.brandName}</td>
+                <td>
+                  {r.isSelf ? <strong>{r.brandName}</strong> : r.brandName}
+                  {r.basisWeekOf && <span className="cohort-basis-week"> {weekLabel(r.basisWeekOf)} 기록</span>}
+                </td>
                 <td className="num">
                   {r.tied ? '공동 ' : ''}
                   {r.position}

@@ -36,7 +36,10 @@ async function rankCohort(
   weekOf: string,
   exclusions?: readonly CohortExclusion[],
 ): Promise<{ cards: WeeklyScorecard[]; plan: CohortRankPlan }> {
-  const cards = await store.getCohortScorecards(industry, region, weekOf, exclusions ? { exclusions } : undefined);
+  // 순위를 매기는 집합은 그 주 카드 + 그 주에 재지 않은 구성원의 이어 쓴 카드(같은 조건 — src/lib/cohortBaseline.ts). 다시 저장하는
+  // 것은 그 주 카드뿐이다 — 이어 쓴 카드는 자기 주의 순위를 그대로 둔다.
+  const pool = await store.getCohortScorecards(industry, region, weekOf, { ...(exclusions ? { exclusions } : {}), carry: true });
+  const cards = pool.filter((c) => c.weekOf === weekOf);
   return {
     cards,
     plan: {
@@ -44,7 +47,7 @@ async function rankCohort(
       region,
       weekOf,
       cards: cards.map((card) => {
-        const after = computeCohortRank(card.aeoScore.current, cards);
+        const after = computeCohortRank(card.aeoScore.current, pool, weekOf);
         return { tenantId: card.tenantId, brandName: card.brandName, before: card.cohortRank ?? null, after, changed: !sameCohortRank(card.cohortRank, after) };
       }),
     },

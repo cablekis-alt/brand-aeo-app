@@ -500,10 +500,13 @@ export default function PeriodicReport() {
     if (!card) return
     let alive = true
     const key = `${card.tenantId}|${card.weekOf}`
-    const ids = (card.cohortRank.members ?? []).map((m) => m.tenantId).filter((id) => id !== card.tenantId)
+    // 그 주에 재지 않아 앞 주 카드를 이어 쓴 브랜드는 그 주차의 카드를 읽는다(순위 목록의 weekOf — src/lib/cohortBaseline.ts).
+    const others = (card.cohortRank.members ?? []).filter((m) => m.tenantId !== card.tenantId)
     const load = async () => {
       const members = (
-        await Promise.all(ids.map(async (id) => (await loadScorecards(id)).find((c) => c.weekOf === card.weekOf) ?? null))
+        await Promise.all(
+          others.map(async (m) => (await loadScorecards(m.tenantId)).find((c) => c.weekOf === (m.weekOf ?? card.weekOf)) ?? null),
+        )
       ).filter((c): c is WeeklyScorecard => c !== null)
       const banks = await Promise.all(members.map(async (c) => [c.tenantId, await loadQuestionBank(c.tenantId, c.questionBankVersion)] as const))
       return { members, banks: Object.fromEntries(banks) }

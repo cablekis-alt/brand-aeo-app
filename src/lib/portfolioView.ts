@@ -440,6 +440,7 @@ export function unmeasuredCohorts(rows: PortfolioRow[]): PortfolioCohort[] {
       brandOwnedCitationRate: 0,
       competitor: false,
       laterWeek: null,
+      basisWeekOf: null,
     })
     byKey.set(key, card)
   }

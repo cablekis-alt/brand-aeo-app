@@ -13,6 +13,7 @@ import {
   loadPortfolio,
   measureErrorText,
   measureTenantAll,
+  saveCompetitorRefreshWeeks,
   type MeasurePreview,
   type PortfolioCohort,
   type PortfolioRow,
@@ -43,7 +44,10 @@ const engineText = (engines: string[]) => engines.map((e) => ENGINE_LABEL[e] ?? 
 function selfOnlyWarnings(p: MeasurePreview): string[] {
   const out: string[] = []
   if (p.enginesError) out.push(p.enginesError)
-  if (p.peers.length === 0) out.push(`이번 주(${p.weekOf.replace(/^\d{4}-/, '')})에 잰 경쟁사가 없어 순위가 혼자(1/1)로 매겨집니다.`)
+  // 경쟁사 기록을 이어 쓰는 서버(baseline)면 그 권장이 기준이다 — 이번 주에 잰 경쟁사가 없어도 같은 조건의 최근 기록으로 순위를 매긴다.
+  if (p.baseline) {
+    if (p.baseline.recommendFull) out.push(p.baseline.reason)
+  } else if (p.peers.length === 0) out.push(`이번 주(${p.weekOf.replace(/^\d{4}-/, '')})에 잰 경쟁사가 없어 순위가 혼자(1/1)로 매겨집니다.`)
   const diff = p.peers.filter((x) => !x.sameTools)
   if (diff.length > 0) {
     const names = diff
@@ -74,6 +78,14 @@ export default function MeasureTenant() {
   // 경쟁사를 어떻게 잴지. reuse: 이번 주 카드가 이미 있는 경쟁사를 다시 재지 않는다(주차 카드는 주차당 하나라 같은 주에 다시 재면
   // 앞선 측정을 덮어쓴다 — 데이터가 늘지 않고 표본만 바뀐다). self: 이 브랜드만 잰다. 기본은 all(현재 동작 유지).
   const [mode, setMode] = useState<CohortMode>('all')
+  // 측정 방식을 사람이 고른 브랜드 · 권장으로 자동으로 맞춘 브랜드 — 사람이 고른 뒤에는 권장이 바꾸지 않는다.
+  const [userModeFor, setUserModeFor] = useState<string | null>(null)
+  const [autoModeFor, setAutoModeFor] = useState<string | null>(null)
+  const [refreshMsg, setRefreshMsg] = useState<string | null>(null)
+  const pickMode = (next: CohortMode) => {
+    setMode(next)
+    setUserModeFor(pickedTenant)
+  }
   // 측정 전 계획(어떤 경쟁사를 다시 재는가 · 이 브랜드만 재면 무엇이 맞지 않는가). 고른 브랜드 것만 보인다.
   const [preview, setPreview] = useState<{ tenantId: string; value: MeasurePreview | null; error: string | null } | null>(null)
   const [previewSeq, setPreviewSeq] = useState(0)
@@ -264,6 +276,22 @@ export default function MeasureTenant() {
     }
   }, [wantsPreview, pickedTenant, previewSeq])
   const plan = preview && preview.tenantId === pickedTenant ? preview.value : null
+  // 권장 방식으로 맞춘다(브랜드마다 한 번, 사람이 고르기 전에만) — 처음 · 조건이 바뀜 · 주기가 지남이면 함께, 아니면 이 브랜드만.
+  if (plan?.baseline && autoModeFor !== pickedTenant && userModeFor !== pickedTenant) {
+    setAutoModeFor(pickedTenant)
+    setMode(plan.baseline.recommendFull ? 'all' : 'self')
+  }
+  const changeRefresh = (value: string) => {
+    const weeks = value === '' ? null : Number(value)
+    setRefreshMsg(null)
+    saveCompetitorRefreshWeeks(pickedTenant, weeks).then(
+      () => setPreviewSeq((n) => n + 1),
+      (err: unknown) => {
+        console.error('[MeasureTenant] 경쟁사 다시 재는 주기를 저장하지 못했습니다', err)
+        setRefreshMsg(err instanceof Error ? err.message : String(err))
+      },
+    )
+  }
   const warnings = mode === 'self' && plan ? selfOnlyWarnings(plan) : []
   const remeasured = plan?.targets.filter((t) => !t.reusable) ?? []
   const start = () => {
@@ -381,24 +409,54 @@ export default function MeasureTenant() {
           <fieldset className="measure-mode" disabled={locked || isMeasuring}>
             <legend className="sr-only">경쟁사 측정 방식</legend>
             <label>
-              <input type="radio" name="measure-mode" checked={mode === 'all'} onChange={() => setMode('all')} />
+              <input type="radio" name="measure-mode" checked={mode === 'all'} onChange={() => pickMode('all')} />
               <span>경쟁사도 함께 측정</span>
             </label>
             <label>
-              <input type="radio" name="measure-mode" checked={mode === 'reuse'} onChange={() => setMode('reuse')} />
+              <input type="radio" name="measure-mode" checked={mode === 'reuse'} onChange={() => pickMode('reuse')} />
               <span>
                 이번 주에 이미 측정한 경쟁사는 건너뛰기
                 <span className="hint"> (수집·판단 엔진이 그때와 같을 때만 재사용합니다. 경쟁사 하나당 2분 가까이 걸립니다.)</span>
               </span>
             </label>
             <label>
-              <input type="radio" name="measure-mode" checked={mode === 'self'} onChange={() => setMode('self')} />
+              <input type="radio" name="measure-mode" checked={mode === 'self'} onChange={() => pickMode('self')} />
               <span>
                 이 브랜드만 측정
-                <span className="hint"> (경쟁사는 다시 재지 않고, 순위는 경쟁사들의 이번 주 기록으로 매깁니다.)</span>
+                <span className="hint"> (경쟁사는 다시 재지 않고, 순위는 같은 조건으로 잰 경쟁사들의 가장 최근 기록으로 매깁니다.)</span>
               </span>
             </label>
           </fieldset>
+        )}
+        {!picked?.cohortOnly && measureVia === 'local' && plan?.baseline && (
+          <div className="measure-baseline">
+            <p className={`hint measure-plan-note${plan.baseline.recommendFull ? ' warn' : ''}`}>
+              {plan.baseline.recommendFull ? '권장: 경쟁사도 함께 측정 — ' : '권장: 이 브랜드만 측정 — '}
+              {plan.baseline.reason}
+            </p>
+            {plan.baseline.peers.some((p) => !p.usable) && (
+              <p className="hint measure-plan-note">
+                {plan.baseline.peers
+                  .filter((p) => !p.usable)
+                  .map((p) => `${p.brandName}(${p.reason}${p.weekOf ? ` · 마지막 ${p.weekOf.replace(/^\d{4}-/, '')}` : ''})`)
+                  .join(', ')}
+              </p>
+            )}
+            <label className="measure-refresh">
+              경쟁사 다시 재는 주기{' '}
+              <select
+                value={plan.refreshWeeks == null ? '' : String(plan.refreshWeeks)}
+                onChange={(e) => changeRefresh(e.target.value)}
+                disabled={locked || isMeasuring}
+              >
+                <option value="">조건이 바뀔 때만</option>
+                <option value="4">4주마다</option>
+                <option value="8">8주마다</option>
+                <option value="12">12주마다</option>
+              </select>
+            </label>
+            {refreshMsg && <p className="error">✗ {refreshMsg}</p>}
+          </div>
         )}
         {!picked?.cohortOnly && mode === 'reuse' && plan && remeasured.length > 0 && (
           <p className="hint measure-plan-note">
@@ -433,7 +491,8 @@ export default function MeasureTenant() {
               </>
             ) : mode === 'self' ? (
               <>
-                <b>{picked.brandName}</b>만 측정합니다 — 경쟁사는 다시 재지 않고, 코호트 순위는 경쟁사들의 이번 주 기록으로 매깁니다.
+                <b>{picked.brandName}</b>만 측정합니다 — 경쟁사는 다시 재지 않고, 코호트 순위는 같은 조건으로 잰 경쟁사들의 가장 최근
+                기록으로 매깁니다.
               </>
             ) : (
               <>

@@ -304,6 +304,8 @@ export interface RankingView {
       shareOfMention: number | null;
       // 전주 순위. 전주에 측정이 없거나 그때 없던 브랜드면 null — 0이나 '보합'으로 적지 않는다.
       previousRank: number | null;
+      // 그 주에 재지 않아 앞 주 카드를 이어 쓴 브랜드만 — 그 카드의 주차(src/lib/cohortBaseline.ts).
+      weekOf?: string;
     }[];
     // 변동 계산에 쓴 전주. null이면 비교할 주차가 없다.
     previousWeekOf: string | null;
@@ -416,8 +418,9 @@ export async function getRankingView(
   const region = weekCard?.region ?? tenant.region;
   const prevWeek = previousIsoWeek(weekOf);
   const [cohortScorecards, prevCohort, allAnalyses] = await Promise.all([
-    store.getCohortScorecards(industry, region, weekOf),
-    prevWeek ? store.getCohortScorecards(industry, region, prevWeek).catch(() => []) : Promise.resolve([]),
+    // 그 주에 재지 않은 경쟁사는 같은 조건의 앞 주 카드를 이어 쓴다(src/lib/cohortBaseline.ts) — 줄마다 기준 주차(weekOf)를 싣는다.
+    store.getCohortScorecards(industry, region, weekOf, { carry: true }),
+    prevWeek ? store.getCohortScorecards(industry, region, prevWeek, { carry: true }).catch(() => []) : Promise.resolve([]),
     store.getQuestionAnalyses(tenant.tenantId, weekOf),
   ]);
   // 그 주 카드의 은행이 판정과 맞지 않으면 지금 설정의 은행도 본다(matchingBank 주석 — 배포 환경의 데모 주차). 둘 다 안 맞으면
@@ -469,6 +472,7 @@ export async function getRankingView(
       rankedResponses: card.rankedResponses ?? null,
       shareOfMention: card.shareOfMention,
       previousRank: prevRank.get(card.tenantId) ?? null,
+      ...(card.weekOf !== weekOf ? { weekOf: card.weekOf } : {}),
     }))
     // 동점이면 우리 브랜드를 위로 — 같은 번호 안에서 자기 줄을 먼저 찾게 한다.
     .sort((a, b) => b.aeoScore - a.aeoScore || Number(b.tenantId === tenant.tenantId) - Number(a.tenantId === tenant.tenantId));

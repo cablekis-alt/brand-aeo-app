@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import WeekPicker from '../components/WeekPicker'
 import { useTenant } from '../context/useTenant'
 import { loadRanking } from '../lib/api'
-import { ENGINE_LABEL, formatPct, formatRankWithCount } from '../lib/format'
+import { ENGINE_LABEL, formatPct, formatRankWithCount, weekLabel } from '../lib/format'
 import { useWeeklyPage } from '../lib/useWeeklyPage'
 import type { RankingView } from '../lib/types'
 
@@ -156,6 +156,8 @@ export default function Ranking() {
                         </td>
                         <td className="cell-text">
                           <b>{peer.brandName}</b>
+                          {/* 그 주에 재지 않아 같은 조건의 앞 주 기록을 쓴 곳 — 어느 주 값인지 밝힌다(src/lib/cohortBaseline.ts). */}
+                          {peer.weekOf && <span className="rank-basis-week"> {weekLabel(peer.weekOf)} 기록</span>}
                         </td>
                         <td>{peer.aeoScore}</td>
                         <td>{formatPct(peer.mentionRate)}</td>
@@ -179,6 +181,8 @@ export default function Ranking() {
               {ranking.cohort.previousWeekOf
                 ? `변동은 ${ranking.cohort.previousWeekOf} 대비입니다.`
                 : '전주 측정이 없어 변동을 표시하지 않습니다.'}
+              {ranking.cohort.peers.some((p) => p.weekOf) &&
+                ' 「W… 기록」이 붙은 곳은 이번 주에 재지 않아, 같은 조건으로 잰 가장 최근 기록으로 순위를 매겼습니다.'}
             </p>
           </section>
 

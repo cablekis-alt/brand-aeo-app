@@ -6,6 +6,7 @@ import { isExcluded, readCohortExclusions, type CohortExclusion } from './cohort
 import { readDeletedTenants } from './tenantTombstone.js';
 import { writeJsonAtomic as writeJsonAtomicWithRetry } from './tenantWriteQueue.js';
 import type { WeeklyScorecard } from '../src/prompts/b8-report.js';
+import { selectCohortBaseline } from '../src/lib/cohortBaseline.js';
 import type { QuestionSpec } from '../src/prompts/types.js';
 import type { DerivedFrom } from './questionHandoff.js';
 import type { QuestionRepeatAnalysis, RawCallRecord } from './types.js';
@@ -121,12 +122,14 @@ export interface ResultStore {
   /**
    * 코호트(업종 · 지역 · 주차)의 카드 — 지운 브랜드와 코호트 제외 목록(cohortExclusionStore.ts)에 든 카드는 뺀다.
    * opts.exclusions를 주면 파일 대신 그 목록으로 뺀다(미리보기 · 예전 경쟁사 목록).
+   * opts.carry면 그 주에 재지 않은 구성원의 가장 최근 같은 조건 카드도 넣는다(src/lib/cohortBaseline.ts — 이어 쓴 카드는 weekOf가
+   * 그 주보다 앞이다). 순위 · 비교 화면이 쓴다. 데모 저장소는 그 주 카드만 돌려준다.
    */
   getCohortScorecards(
     industry: string,
     region: string,
     weekOf: string,
-    opts?: { exclusions?: readonly CohortExclusion[] },
+    opts?: { exclusions?: readonly CohortExclusion[]; carry?: boolean },
   ): Promise<WeeklyScorecard[]>;
   /**
    * 모든 브랜드의 점수 기록을 한 번에 읽어 둔 색인 — 브랜드 현황처럼 여러 브랜드의 이력과 코호트를 한 화면에 모을 때.
@@ -141,6 +144,8 @@ export interface ScorecardIndex {
   historyOf(tenantId: string): WeeklyScorecard[];
   /** 그 코호트 · 주차의 카드 — 지운 브랜드와 코호트 제외 목록에 든 카드는 뺀다. */
   cohort(industry: string, region: string, weekOf: string): WeeklyScorecard[];
+  /** cohort + 그 주에 재지 않은 구성원의 이어 쓴 카드(getCohortScorecards의 carry와 같은 답). */
+  cohortBaseline(industry: string, region: string, weekOf: string): WeeklyScorecard[];
 }
 
 const DATA_DIR = PIPELINE_DATA_DIR;
@@ -414,7 +419,7 @@ export class FileResultStore implements ResultStore {
     industry: string,
     region: string,
     weekOf: string,
-    opts?: { exclusions?: readonly CohortExclusion[] },
+    opts?: { exclusions?: readonly CohortExclusion[]; carry?: boolean },
   ): Promise<WeeklyScorecard[]> {
     await ensureDir(DATA_DIR);
     // 코호트는 디렉터리 목록으로 만든다. 브랜드를 삭제해도 이미 측정한 data/<tenant>/는 남으므로
@@ -427,13 +432,19 @@ export class FileResultStore implements ResultStore {
     ]);
     const deletedIds = new Set(deleted);
     const results: WeeklyScorecard[] = [];
+    const histories: { tenantId: string; cards: WeeklyScorecard[] }[] = [];
     for (const tenantId of tenantDirs) {
       if (deletedIds.has(tenantId)) continue;
       const historyPath = path.join(DATA_DIR, tenantId, 'scorecard-history.json');
       const history = await readJsonArray<WeeklyScorecard>(historyPath);
+      if (opts?.carry) {
+        histories.push({ tenantId, cards: history });
+        continue;
+      }
       const match = history.find((s) => s.industry === industry && s.region === region && s.weekOf === weekOf);
       if (match && !isExcluded(exclusions, match)) results.push(match);
     }
+    if (opts?.carry) return selectCohortBaseline(histories, industry, region, weekOf, (card) => isExcluded(exclusions, card)).cards;
     return results;
   }
 
@@ -471,6 +482,14 @@ export class FileResultStore implements ResultStore {
     return {
       historyOf: (tenantId) => [...(byTenant.get(tenantId) ?? [])],
       cohort: (industry, region, weekOf) => [...(byCohort.get(cohortKey(industry, region, weekOf)) ?? [])],
+      cohortBaseline: (industry, region, weekOf) =>
+        selectCohortBaseline(
+          tenantDirs.filter((id) => !deletedIds.has(id)).map((id) => ({ tenantId: id, cards: byTenant.get(id) ?? [] })),
+          industry,
+          region,
+          weekOf,
+          (card) => isExcluded(exclusions, card),
+        ).cards,
     };
   }
 }

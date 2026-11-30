@@ -2,6 +2,7 @@ import demoScorecards from '../data/demo-scorecards.json'
 import { noteDataSource } from './dataSource'
 import type { Engine, MarketScope } from '../prompts/types'
 import type { WeeklyScorecard } from '../prompts/b8-report'
+import type { BaselineAdvice } from './cohortBaseline'
 import type { EeatAnalysis } from '../prompts/b6-eeat'
 import type { CitationQuestionScope, CitationSourceAnalysis } from '../prompts/b7-citation-sources'
 import type { PublishSettings } from './publishSettings'
@@ -410,6 +411,23 @@ export interface MeasurePreview {
   judgeEngine: string
   targets: { tenantId: string; brandName: string; reusable: boolean; reason: string | null }[]
   peers: { tenantId: string; brandName: string; engines: string[]; judgeEngine: string | null; sameTools: boolean }[]
+  /** 경쟁사까지 함께 잴지 권장(server/measureAndBake.ts · src/lib/cohortBaseline.ts adviseBaseline). 옛 서버면 없다. */
+  baseline?: BaselineAdvice
+  /** 경쟁사 다시 재는 주기(주) — null이면 조건이 바뀔 때만. 옛 서버면 없다. */
+  refreshWeeks?: number | null
+}
+
+/** 경쟁사 다시 재는 주기를 바꾼다 — null(조건이 바뀔 때만) · 4 · 8 · 12주. 로컬 백엔드 전용. 실패하면 throw. */
+export async function saveCompetitorRefreshWeeks(tenantId: string, weeks: number | null): Promise<void> {
+  const res = await fetch(`/api/tenants/${encodeURIComponent(tenantId)}/competitor-refresh`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ weeks }),
+  })
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null
+    throw new Error(body?.error || `주기를 저장하지 못했습니다 (HTTP ${res.status})`)
+  }
 }
 
 /** 측정 전 계획 — 로컬 백엔드 전용. 못 읽으면 throw한다(화면은 미리 확인 없이도 측정할 수 있다). */
@@ -1712,6 +1730,8 @@ export interface CohortMember {
   competitor: boolean
   /** 고객 브랜드인데 그 뒤 주차에 다시 쟀으면 그 주차(이 코호트는 지난 기록). */
   laterWeek: string | null
+  /** 이 주에 재지 않아 같은 조건의 앞 주 기록을 이어 쓴 곳 — 그 기록의 주차(src/lib/cohortBaseline.ts). 그 주에 쟀으면 null. */
+  basisWeekOf: string | null
 }
 export interface PortfolioCohort {
   industry: string
