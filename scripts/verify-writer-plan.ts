@@ -562,6 +562,12 @@ try {
       : null;
     if (choice?.ok && choice.version !== version) {
       const bundledBank = JSON.parse(readFileSync(choice.file, 'utf8')) as { version: string; questions: BankQuestion[] };
+      // 판 이름만 바꾼 동봉본(v0.4.49 통일)만 견준다 — 질문 문장을 바꾼 판(2026-11-30 군산각 v8)은 배정이 달라지는 게 맞다.
+      const textsOf = (qs: BankQuestion[]) => JSON.stringify(qs.map((q) => q.text));
+      if (textsOf(bundledBank.questions) !== textsOf(bank.questions)) {
+        notes.push(`실제 ${b.tenantId}: 동봉본 ${choice.version}은 ${version}과 질문 문장이 달라(질문을 바꾼 판) 배정 비교를 하지 않음`);
+        continue
+      }
       const bundledPool = writerPool(bundledBank.questions, excluded).pool;
       const unified = buildWriterPlan({ ...input, bankVersion: choice.version, bank: bundledBank, avoid: paraphrasePairs(bundledPool, [bundledBank, ...versions.map(read)]) }).plan;
       ok(
