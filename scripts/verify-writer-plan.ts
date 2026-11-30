@@ -566,7 +566,7 @@ try {
       const textsOf = (qs: BankQuestion[]) => JSON.stringify(qs.map((q) => q.text));
       if (textsOf(bundledBank.questions) !== textsOf(bank.questions)) {
         notes.push(`실제 ${b.tenantId}: 동봉본 ${choice.version}은 ${version}과 질문 문장이 달라(질문을 바꾼 판) 배정 비교를 하지 않음`);
-        continue
+        continue;
       }
       const bundledPool = writerPool(bundledBank.questions, excluded).pool;
       const unified = buildWriterPlan({ ...input, bankVersion: choice.version, bank: bundledBank, avoid: paraphrasePairs(bundledPool, [bundledBank, ...versions.map(read)]) }).plan;
