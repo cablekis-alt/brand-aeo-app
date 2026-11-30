@@ -6,6 +6,10 @@ export interface TenantConfig extends BrandContext {
   // 문항 수. 기본 36 — 반복보다 문항에 예산을 쓰는 게 정밀도에 14배 효율적이다
   // (tenantRegistry.normalizeTenantDraft의 분산 분해 주석 참고).
   questionBankSize: number;
+  // 브랜드 전용 이름 없는 질문 수(점수에 셈). 질문지를 처음 만들 때 코호트 공통 질문과 브랜드 이름 질문 사이에 이만큼 더 만든다
+  // (cohortQuestionBank.ts). 없거나 0이면 만들지 않는다. 등록 화면 「글 운영용 전용 질문 함께 만들기」가 26을 넣는다.
+  // questionBankSize(공통 + 브랜드 이름 질문)와 따로 센다 — 그 값을 늘리면 공통 질문 수가 바뀌어 경쟁사와 시험지가 갈린다.
+  brandUnnamedCount?: number;
   questionBankVersion: string; // 버저닝 태그. 질문 은행을 새로 생성하려면 이 값을 바꾼다.
   // 같은 질문 반복 횟수. 기본 1 — 비결정성은 매 측정이 아니라
   // scripts/nondeterminism-probe.ts로 주기적으로 따로 잰다.

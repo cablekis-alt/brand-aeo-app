@@ -15,6 +15,7 @@ import { overrideApplies, readCompetitorOverride } from './tenantCompetitorsStor
 import type { ResultStore } from './store.js';
 import type { TenantConfig } from './types.js';
 import type { Engine } from '../src/prompts/types.js';
+import { BRAND_UNNAMED_MAX } from '../src/prompts/b1-question-bank.js';
 import { sameCohort, sharesSite } from '../src/lib/brandVariant.js';
 
 const BASE_TENANTS = rawTenants as TenantConfig[];
@@ -159,6 +160,11 @@ export function normalizeTenantDraft(raw: unknown): TenantConfig {
     // 반복보다 나은 계측기다: 반복은 수집·판정 노이즈를 한 덩어리로 섞었지만 이 도구는
     // 같은 응답 원문을 다시 판정해 둘을 분리한다.
     questionBankSize: d.questionBankSize ?? 36,
+    // 브랜드 전용 이름 없는 질문(점수에 셈) — 등록 화면에서 켠 본 브랜드만. 경쟁사(cohortOnly)는 코호트 공통 질문만 받아야
+    // 같은 시험지가 된다. 정수 1~BRAND_UNNAMED_MAX만 받고, 그 밖의 값은 버린다(0이면 적지 않음).
+    ...(!d.cohortOnly && Number.isInteger(d.brandUnnamedCount) && d.brandUnnamedCount! > 0
+      ? { brandUnnamedCount: Math.min(d.brandUnnamedCount!, BRAND_UNNAMED_MAX) }
+      : {}),
     // v3 = 36문항 체계. 문항 집합이 달라지면 언급률·SoM의 모집단이 바뀌므로 버전을 올려
     // 옛 집합(v1 12문항 · v2 18문항)을 보존한다. 같은 버전에 덮어쓰면 "그때 무엇으로
     // 쟀는지"가 지워진다. 스코어카드에도 questionBankVersion으로 기록된다.

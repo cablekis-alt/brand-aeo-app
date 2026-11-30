@@ -10,6 +10,7 @@ import { isAddressLike, isDomainLike, scopeLabel } from '../lib/brandVariant'
 import { MEASURING_NOTE, useMeasureClaim, useMeasureStatus } from '../lib/measureStatus'
 import { durationText, groupMeasureRuns, recentRunDurations } from '../lib/measureRuns'
 import { directionParticle, objectParticle, subjectParticle, topicParticle } from '../lib/korean'
+import { BRAND_UNNAMED_DEFAULT } from '../prompts/b1-question-bank'
 import { NATIONAL_REGION, type MarketScope } from '../prompts/types'
 
 // 한국 주소 best-effort 추출 (시/도 + 시/군/구 + 로/길 + 번지 + 선택 건물). 실패해도 사용자가 직접 수정 가능.
@@ -114,6 +115,8 @@ interface TenantDraft {
   factGraph: { id: string; type: string; claim: string; value: string; updatedAt: string }[]
   cohortOnly?: boolean
   autoCohort?: boolean
+  /** 브랜드 전용 이름 없는 질문 수 — 「글 운영용 전용 질문 함께 만들기」를 켰을 때만 보낸다(범위 검사는 서버). */
+  brandUnnamedCount?: number
   /** 지역형이면 보내지 않는다(서버 기본). */
   marketScope?: MarketScope
   buyer?: string
@@ -370,6 +373,8 @@ export default function BrandOnboarding() {
   const [measureMsg, setMeasureMsg] = useState<string | null>(null)
   // 경쟁사도 cohortOnly로 함께 측정 → 코호트 랭킹이 1/N으로 채워진다(기본 켬).
   const [withCohort, setWithCohort] = useState(true)
+  // 글 운영용 전용 이름 없는 질문(점수에 셈)을 질문지에 함께 만들지(기본 끔 — 측정 비용이 약 1.7배).
+  const [withUnnamed, setWithUnnamed] = useState(false)
   const [suggestingComp, setSuggestingComp] = useState(false)
   // 오래 걸리는 작업마다 경과 초. 1단계는 실측 90초가 넘어 침묵이 가장 길다.
   const busySec = useElapsed(busy)
@@ -1022,6 +1027,7 @@ export default function BrandOnboarding() {
     ],
     // 경쟁사 비움+측정 시 자동 추론된 경쟁사를 코호트로 함께 측정할지. 체크 해제 시에만 false로 전달.
     ...(withCohort ? {} : { autoCohort: false }),
+    ...(withUnnamed ? { brandUnnamedCount: BRAND_UNNAMED_DEFAULT } : {}),
   }
 
   // 도메인은 선택 — 홈페이지 없는 브랜드(상호 기반)도 등록·측정할 수 있게 한다(브랜드 소유 인용률만 0이 됨).
@@ -1757,6 +1763,17 @@ export default function BrandOnboarding() {
               <input type="checkbox" checked={withCohort} onChange={(e) => setWithCohort(e.target.checked)} />
               <span>
                 측정 시 경쟁사도 코호트로 함께 측정 — 코호트 랭킹(1/N)을 채웁니다. 해제하면 본 브랜드만 측정합니다.
+              </span>
+            </label>
+          )}
+          {canRegister && !registered && (
+            <label className="onboard-cohort">
+              <input type="checkbox" checked={withUnnamed} onChange={(e) => setWithUnnamed(e.target.checked)} />
+              <span>
+                글 운영용 전용 질문 {BRAND_UNNAMED_DEFAULT}개 함께 만들기 — 브랜드 이름 없이 묻는 질문을 {BRAND_UNNAMED_DEFAULT}개 더
+                만들어 점수에 셉니다. 측정마다 AI 호출이 약{' '}
+                {BRAND_UNNAMED_DEFAULT * Math.max(1, engines.length)}회 늘고, 판정도 그만큼 늘어납니다. 이 질문에 맞춰 글을 쓸
+                브랜드에만 켜세요. 경쟁사는 공통 질문만 받습니다.
               </span>
             </label>
           )}

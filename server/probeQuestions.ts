@@ -1,8 +1,10 @@
 import { access, copyFile, mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isProbe } from '../src/lib/questionScope.js';
-import type { QuestionSpec } from '../src/prompts/types.js';
+import { buildProbeQuestionPrompt } from '../src/prompts/b1-question-bank.js';
+import type { MarketScope, PromptMessage, QuestionLanguage, QuestionSpec } from '../src/prompts/types.js';
 import { cohortRankingEntities } from './cohortEntities.js';
+import { parseJsonLoose } from './jsonParse.js';
 import { writeJsonAtomic } from './tenantWriteQueue.js';
 import type { TenantConfig } from './types.js';
 
@@ -522,4 +524,88 @@ export async function writeProbeBank(input: {
   }
   await writeJsonAtomic(input.bankPath, input.next);
   return { backupDir, copied };
+}
+
+export interface BrandUnnamedRequest {
+  industry: string;
+  region: string;
+  marketScope?: MarketScope;
+  buyer?: string;
+  language?: QuestionLanguage;
+  /** bannedNames의 결과 — 브랜드 · 별칭 · 경쟁사 · 같은 코호트 이름. */
+  banned: string[];
+  /** 코호트 공통 질문지 문장 — 같은 문장 · 같은 의도를 만들지 않는다. */
+  cohortTexts: string[];
+  count: number;
+  recommendMin: number;
+  /** 질문지 판 — id는 `${version}-p001`부터(실증 질문을 점수로 올린 세 브랜드와 같은 꼴). */
+  version: string;
+  /** 판정 엔진 호출 — 응답 원문을 돌려준다. 검사에서는 정해진 답으로 바꾼다. */
+  call: (prompt: PromptMessage) => Promise<string>;
+  maxAttempts?: number;
+}
+
+/**
+ * 브랜드 전용 이름 없는 질문을 만든다 — 실증 질문 후보와 같은 프롬프트 · 거르기(이름 · 공통 질문과 같은 문장 · 후보끼리 중복)를 쓰되,
+ * 실증 표시 없이 점수에 세는 질문으로 돌려준다(2026-11-02부터 세 브랜드가 그렇게 쓴다 — src/lib/questionScope.ts).
+ *
+ * 모자라면 모자란 수만 다시 묻는다(앞서 받은 질문을 「이미 있는 질문」으로 보여 준다). maxAttempts번 안에 count개를 못 채우면 던진다 —
+ * 모자란 질문지로 측정하면 브랜드마다 질문 수가 달라진다. 추천형 하한은 채우려 하되 못 채워도 멈추지 않는다(스크립트와 같은 기준).
+ */
+export async function generateBrandUnnamedQuestions(req: BrandUnnamedRequest): Promise<QuestionSpec[]> {
+  const maxAttempts = req.maxAttempts ?? 3;
+  const accepted: ProbeCandidate[] = [];
+  const reasons: string[] = [];
+  for (let attempt = 1; attempt <= maxAttempts && accepted.length < req.count; attempt += 1) {
+    const remaining = req.count - accepted.length;
+    const recommendLeft = Math.max(0, req.recommendMin - accepted.filter(isRecommendCandidate).length);
+    const prompt = buildProbeQuestionPrompt({
+      industry: req.industry,
+      region: req.region,
+      marketScope: req.marketScope,
+      buyer: req.buyer,
+      language: req.language,
+      bannedNames: req.banned,
+      existingTexts: [...req.cohortTexts, ...accepted.map((c) => c.text)],
+      count: remaining,
+      recommendMin: Math.min(recommendLeft, remaining),
+    });
+    const rows = parseJsonLoose<unknown>(await req.call(prompt));
+    const parsed = parseProbeRows(rows);
+    const filtered = filterCandidates(parsed.candidates, {
+      banned: req.banned,
+      existingTexts: accepted.map((c) => c.text),
+      cohortTexts: req.cohortTexts,
+      probeIds: new Set(),
+      paraphrased: new Set(),
+    });
+    const { kept } = limitCandidates(filtered.accepted, remaining, Math.min(recommendLeft, remaining));
+    accepted.push(...kept);
+    reasons.push(...[...parsed.rejected, ...filtered.rejected].map((r) => `${r.reason} — ${r.text}`));
+    if (accepted.length < req.count) {
+      console.warn(`[B1-전용] 이름 없는 전용 질문 ${accepted.length}/${req.count} — 다시 묻기 (${attempt}/${maxAttempts})`);
+    }
+  }
+  if (accepted.length < req.count) {
+    throw new Error(
+      `[B1-전용] 브랜드 전용 이름 없는 질문 생성 실패 — ${maxAttempts}번 물었지만 ${req.count}개 중 ${accepted.length}개만 남았습니다` +
+        (reasons.length > 0 ? ` (거른 이유 예: ${reasons.slice(0, 3).join(' · ')})` : ''),
+    );
+  }
+  const recommend = accepted.filter(isRecommendCandidate).length;
+  if (recommend < req.recommendMin) {
+    console.warn(`[B1-전용] 추천형 ${recommend}개 — 하한 ${req.recommendMin}개 미달(질문지는 그대로 씀)`);
+  }
+  const ids = nextProbeIds({ version: req.version, questions: [] }, accepted.length);
+  return accepted.map((c, i) => ({
+    questionId: ids[i]!,
+    text: c.text,
+    category: 'category-agnostic' as const,
+    stage: c.stage,
+    ...(c.topic ? { topic: c.topic } : {}),
+    industry: req.industry,
+    region: req.region,
+    containsBrandName: false,
+    version: req.version,
+  }));
 }

@@ -19,6 +19,14 @@ export class MockJudgeClient implements EngineClient {
   }
 
   private respond({ system, user }: PromptMessage): string {
+    // 실증 · 브랜드 전용 이름 없는 질문(buildProbeQuestionPrompt) — 질문지 생성보다 먼저 본다(같은 설계자 문구를 쓴다).
+    if (system.includes('기존 질문지에 덧붙여 따로 측정')) {
+      return JSON.stringify(this.buildUnnamedQuestions(user));
+    }
+    // 코호트 질문지를 쓰는 브랜드의 브랜드 이름 질문(buildBrandQuestionBankPrompt) — 이름 없는 질문은 만들지 않는다.
+    if (system.includes('브랜드를 지목하는 질문만')) {
+      return JSON.stringify(this.buildBrandOnlyQuestions(system));
+    }
     if (system.includes('AEO(Answer Engine Optimization) 리서치 설계자')) {
       return JSON.stringify(this.buildQuestionBank(user));
     }
@@ -48,6 +56,28 @@ export class MockJudgeClient implements EngineClient {
       text: `이 업종에서 뭘 골라야 할지 추천해줄 수 있어? (mock ${i + 1})`,
       category: i % 3 === 0 ? 'brand-direct' : 'category-agnostic',
       containsBrandName: i % 3 === 0,
+    }));
+  }
+
+  /** B1-브랜드 — 「정확히 N개」만큼 브랜드 직접 질문. */
+  private buildBrandOnlyQuestions(system: string) {
+    const count = Number(/정확히 (\d+)개를 만든다/.exec(system)?.[1] ?? 5);
+    return Array.from({ length: count }, (_, i) => ({
+      text: `이 브랜드 이용 시간이 어떻게 돼? (mock 브랜드 ${i + 1})`,
+      category: 'brand-direct',
+      stage: 'decide',
+    }));
+  }
+
+  /** B1-실증 · 전용 — 「만들 개수」만큼, 앞쪽 「추천형 최소」개는 추천형(consider · recommend). 문장은 묻는 개수 · 순번으로 서로 다르다. */
+  private buildUnnamedQuestions(user: string) {
+    const count = Number(/^만들 개수: (\d+)$/m.exec(user)?.[1] ?? 5);
+    const recommendMin = Number(/^추천형 최소: (\d+)$/m.exec(user)?.[1] ?? 0);
+    return Array.from({ length: count }, (_, i) => ({
+      text: `이 업종에서 조건에 맞는 곳을 고르려면 어떻게 해? (mock 전용 ${count}-${i + 1})`,
+      stage: i < recommendMin ? 'consider' : 'learn',
+      topic: '고르는 기준',
+      kind: i < recommendMin ? 'recommend' : 'info',
     }));
   }
 
