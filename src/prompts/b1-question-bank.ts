@@ -86,6 +86,11 @@ export interface QuestionBankRequest {
  * 카테고리 무관(브랜드명 미언급) 질문 비중을 강제해 "프롬프트하지 않아도 언급되는가"를 측정한다.
  */
 /** 전체 count 중 category-agnostic이 최소 60%가 되도록 한 개수. */
+/** 등록 때 만드는 브랜드 전용 이름 없는 질문 — 세 브랜드(스테이,머뭄 24 · 군산각 · 에이아이오투오 26)와 같은 구조로 26개가 기본. */
+export const BRAND_UNNAMED_DEFAULT = 26;
+/** 받을 수 있는 최대 개수 — 측정 비용이 질문 수에 비례한다(1개 = 측정마다 AI 3회 + 판정 3회). */
+export const BRAND_UNNAMED_MAX = 40;
+
 export function agnosticQuota(count: number): number {
   return Math.max(1, Math.ceil(count * 0.6));
 }

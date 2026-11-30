@@ -1,6 +1,11 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  DEFAULT_RECOMMEND_MIN,
+  bannedNames,
+  generateBrandUnnamedQuestions,
+} from './probeQuestions.js';
+import {
   agnosticQuota,
   buildBrandQuestionBankPrompt,
   buildCohortQuestionBankPrompt,
@@ -24,8 +29,8 @@ import type { TenantConfig } from './types.js';
  *
  * 구조:
  *   - 코호트 은행  cohort-banks/<코호트 키>/<버전>.json — 일반 질문만. 업종·지역만 주고 만든다.
- *   - 브랜드 은행  data/<브랜드>/question-bank/<버전>.json — 코호트 일반 질문 + 브랜드 전용 질문을
- *     **합쳐서** 저장한다. 은행을 읽는 기존 코드(판정·집계·재계산·화면·웹 baking)는 그대로 동작한다.
+ *   - 브랜드 은행  data/<브랜드>/question-bank/<버전>.json — 코호트 일반 질문 + (설정했으면) 브랜드 전용 이름 없는 질문
+ *     + 브랜드 전용 질문을 **합쳐서** 저장한다. 은행을 읽는 기존 코드(판정·집계·재계산·화면·웹 baking)는 그대로 동작한다.
  */
 export interface CohortQuestionBank {
   key: string;
@@ -222,6 +227,8 @@ export async function ensureComposedQuestionBank(
   store: ResultStore,
   /** 새로 만들 때 은행에 남길 출처 — 경쟁사 편집의 「모두 새로 쓰기」로 정한 버전이면(pipeline.ts). */
   origin?: QuestionBank['regeneratedFrom'],
+  /** 등록된 브랜드 전부 — 전용 이름 없는 질문에서 같은 코호트 브랜드 이름을 막는 데 쓴다(만들 때만 부른다). */
+  loadRuntime?: () => Promise<TenantConfig[]>,
 ): Promise<QuestionSpec[]> {
   const cohort = await ensureCohortBank(tenant);
   const existing = await store.getQuestionBank(tenant.tenantId, tenant.questionBankVersion);
@@ -288,8 +295,35 @@ export async function ensureComposedQuestionBank(
   }
   brandQuestions = await tagJourneyStages(brandQuestions, judge);
 
+  // 브랜드 전용 이름 없는 질문(등록 화면에서 켠 본 브랜드만) — 점수에 센다. 경쟁사는 공통 질문만 받는다.
+  // 경쟁사 편집의 「모두 새로 쓰기」로 판만 바뀐 것이면 앞 판의 전용 질문을 그대로 옮긴다 — 그 질문에 맞춰 쓴 글이 있다. 새로 만드는
+  // 것은 모자란 수만이다.
+  const unnamedCount = tenant.cohortOnly ? 0 : (tenant.brandUnnamedCount ?? 0);
+  const carried =
+    unnamedCount > 0 && origin ? carriedUnnamedQuestions(await store.getQuestionBank(tenant.tenantId, origin.version)).slice(0, unnamedCount) : [];
+  const missing = unnamedCount - carried.length;
+  const recommendLeft = Math.max(0, Math.min(DEFAULT_RECOMMEND_MIN, unnamedCount) - carried.filter((q) => q.stage === 'consider').length);
+  const fresh =
+    missing > 0
+      ? await generateBrandUnnamedQuestions({
+          industry: tenant.industry,
+          region: tenant.region,
+          marketScope: tenant.marketScope,
+          buyer: tenant.buyer,
+          language: tenant.questionLanguage,
+          banned: bannedNames(tenant, loadRuntime ? await loadRuntime() : []),
+          cohortTexts: [...cohort.questions.map((q) => q.text), ...carried.map((q) => q.text)],
+          count: missing,
+          recommendMin: Math.min(recommendLeft, missing),
+          version: tenant.questionBankVersion,
+          call: async (prompt) => (await judge.call(prompt)).text,
+        })
+      : [];
+  const unnamedQuestions = renumberUnnamed([...carried, ...fresh], tenant);
+
   const questions: QuestionSpec[] = [
     ...cohort.questions.map((q) => ({ ...q, industry: tenant.industry, region: tenant.region, cohortShared: true })),
+    ...unnamedQuestions,
     ...brandQuestions,
   ];
   await store.saveQuestionBank(tenant.tenantId, {
@@ -300,4 +334,26 @@ export async function ensureComposedQuestionBank(
     ...(origin ? { regeneratedFrom: origin } : {}),
   });
   return questions;
+}
+
+/**
+ * 앞 판 질문지의 브랜드 전용 이름 없는 질문 — 코호트 공통이 아니고 실증도 아닌 이름 없는 질문. 질문지가 없으면 빈 목록.
+ * 「모두 새로 쓰기」는 브랜드 이름 질문의 경쟁사만 바꾸는 일이라, 이 질문은 문장 그대로 새 판으로 옮긴다.
+ */
+export function carriedUnnamedQuestions(bank: QuestionBank | null): QuestionSpec[] {
+  if (!bank) return [];
+  return bank.questions.filter((q) => q.category === 'category-agnostic' && !q.cohortShared && !q.probe);
+}
+
+/** 전용 이름 없는 질문을 이 판의 `${판}-p001`부터 다시 번호 매긴다(옮긴 것 먼저, 새로 만든 것 뒤). 문장 · 단계 · 주제는 그대로. */
+export function renumberUnnamed(questions: QuestionSpec[], tenant: Pick<TenantConfig, 'questionBankVersion' | 'industry' | 'region'>): QuestionSpec[] {
+  const version = tenant.questionBankVersion;
+  return questions.map((q, i) => ({
+    ...q,
+    questionId: `${version}-p${pad3(i + 1)}`,
+    version,
+    industry: tenant.industry,
+    region: tenant.region,
+    containsBrandName: false,
+  }));
 }

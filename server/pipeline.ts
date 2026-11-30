@@ -165,7 +165,7 @@ export async function ensureQuestionBank(tenant: TenantConfig, store: ResultStor
   // 코호트 공통 질문지를 쓰는 브랜드는 일반 질문을 코호트 은행에서 가져온다. 아래의 60% 하한
   // 보정(enforceAgnosticQuota)은 거치지 않는다 — 브랜드 전용 질문을 일반 질문으로 승격하면
   // 코호트가 공유하지 않는 일반 질문이 섞인다.
-  if (tenant.cohortQuestionBank) return ensureComposedQuestionBank(tenant, store, await regenerateOrigin(tenant, store));
+  if (tenant.cohortQuestionBank) return ensureComposedQuestionBank(tenant, store, await regenerateOrigin(tenant, store), loadRuntimeTenants);
 
   const quota = agnosticQuota(tenant.questionBankSize);
   const names = brandAndCompetitorNames(tenant);
