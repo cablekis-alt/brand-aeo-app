@@ -82,12 +82,15 @@ export default function MeasureTenant() {
   const [userModeFor, setUserModeFor] = useState<string | null>(null)
   const [autoModeFor, setAutoModeFor] = useState<string | null>(null)
   const [refreshMsg, setRefreshMsg] = useState<string | null>(null)
+  // 전용 이름 없는 질문을 빼고 잴 브랜드 — 이번 측정만 공통 질문 + 이름 넣은 질문으로 묻는다. 브랜드를 바꾸면 다시 켜진다(기본: 모두 묻기).
+  const [skipOwnFor, setSkipOwnFor] = useState<string | null>(null)
+  const skipOwn = skipOwnFor !== null && skipOwnFor === pickedTenant
   const pickMode = (next: CohortMode) => {
     setMode(next)
     setUserModeFor(pickedTenant)
   }
   // 측정 전 계획(어떤 경쟁사를 다시 재는가 · 이 브랜드만 재면 무엇이 맞지 않는가). 고른 브랜드 것만 보인다.
-  const [preview, setPreview] = useState<{ tenantId: string; value: MeasurePreview | null; error: string | null } | null>(null)
+  const [preview, setPreview] = useState<{ tenantId: string; skip: boolean; value: MeasurePreview | null; error: string | null } | null>(null)
   const [previewSeq, setPreviewSeq] = useState(0)
   const [message, setMessage] = useState<string | null>(null)
   // 서버에서 실제로 진행 중인 측정(페이지를 벗어났다 와도 상태 유지). measureVia=local 전용.
@@ -232,7 +235,7 @@ export default function MeasureTenant() {
       const competitorOnly = Boolean(tenants.find((t) => t.tenantId === pickedTenant)?.cohortOnly)
       // 이 화면이 결과를 알린다 — 이 화면을 보고 있으면 화면 아래 결과 띠를 겹쳐 띄우지 않는다.
       claim(pickedTenant)
-      const d = await measureTenantAll(pickedTenant, mode === 'reuse', mode === 'self')
+      const d = await measureTenantAll(pickedTenant, mode === 'reuse', mode === 'self', skipOwn && !competitorOnly)
       // 엔진이 빠진 측정은 그 주 카드를 덮지 않는다(서버 weekCardKeepReason) — 화면 점수가 이번 측정 값이 아닌 까닭을 알린다.
       setMessage(
         d.weekCardKept
@@ -264,21 +267,23 @@ export default function MeasureTenant() {
   useEffect(() => {
     if (!wantsPreview || !pickedTenant) return
     let alive = true
-    loadMeasurePreview(pickedTenant).then(
-      (value) => alive && setPreview({ tenantId: pickedTenant, value, error: null }),
+    loadMeasurePreview(pickedTenant, skipOwn).then(
+      (value) => alive && setPreview({ tenantId: pickedTenant, skip: skipOwn, value, error: null }),
       (err: unknown) => {
         console.error('[MeasureTenant] 측정 계획을 읽지 못했습니다', err)
-        if (alive) setPreview({ tenantId: pickedTenant, value: null, error: err instanceof Error ? err.message : String(err) })
+        if (alive) setPreview({ tenantId: pickedTenant, skip: skipOwn, value: null, error: err instanceof Error ? err.message : String(err) })
       },
     )
     return () => {
       alive = false
     }
-  }, [wantsPreview, pickedTenant, previewSeq])
-  const plan = preview && preview.tenantId === pickedTenant ? preview.value : null
-  // 권장 방식으로 맞춘다(브랜드마다 한 번, 사람이 고르기 전에만) — 처음 · 조건이 바뀜 · 주기가 지남이면 함께, 아니면 이 브랜드만.
-  if (plan?.baseline && autoModeFor !== pickedTenant && userModeFor !== pickedTenant) {
-    setAutoModeFor(pickedTenant)
+  }, [wantsPreview, pickedTenant, previewSeq, skipOwn])
+  const plan = preview && preview.tenantId === pickedTenant && preview.skip === skipOwn ? preview.value : null
+  // 권장 방식으로 맞춘다(브랜드 · 전용 질문 켜고 끔마다 한 번, 사람이 고르기 전에만) — 처음 · 조건이 바뀜 · 주기가 지남이면 함께,
+  // 아니면 이 브랜드만. 전용 질문을 빼면 시험지가 달라 경쟁사 기록을 이어 쓸 수 있는지가 바뀐다.
+  const autoKey = `${pickedTenant}|${skipOwn ? 1 : 0}`
+  if (plan?.baseline && autoModeFor !== autoKey && userModeFor !== pickedTenant) {
+    setAutoModeFor(autoKey)
     setMode(plan.baseline.recommendFull ? 'all' : 'self')
   }
   const changeRefresh = (value: string) => {
@@ -428,6 +433,24 @@ export default function MeasureTenant() {
             </label>
           </fieldset>
         )}
+        {!picked?.cohortOnly && measureVia === 'local' && plan?.ownUnnamed?.skippable && (
+          <label className="measure-own-unnamed">
+            <input
+              type="checkbox"
+              checked={!skipOwn}
+              onChange={(e) => setSkipOwnFor(e.target.checked ? null : pickedTenant)}
+              disabled={locked || isMeasuring}
+            />
+            <span>
+              브랜드 전용 질문 {plan.ownUnnamed.count}개도 묻기
+              <span className="hint">
+                {' '}
+                (끄면 이번 측정만 공통 질문과 이름 넣은 질문으로 잽니다 — 비용이 줄지만 질문지가 달라 지난 측정과 증감을 견주지 않습니다.
+                함께 재는 경쟁사도 같은 질문만 받습니다.)
+              </span>
+            </span>
+          </label>
+        )}
         {!picked?.cohortOnly && measureVia === 'local' && plan?.baseline && (
           <div className="measure-baseline">
             <p className={`hint measure-plan-note${plan.baseline.recommendFull ? ' warn' : ''}`}>
@@ -493,11 +516,13 @@ export default function MeasureTenant() {
               <>
                 <b>{picked.brandName}</b>만 측정합니다 — 경쟁사는 다시 재지 않고, 코호트 순위는 같은 조건으로 잰 경쟁사들의 가장 최근
                 기록으로 매깁니다.
+                {skipOwn ? ' 브랜드 전용 질문은 빼고 묻습니다.' : ''}
               </>
             ) : (
               <>
                 <b>{picked.brandName}</b> + 경쟁사(도메인 없어도 이름 기준으로 코호트 측정)까지 함께 측정 → 코호트 순위 1/N이
                 채워집니다.
+                {skipOwn ? ' 브랜드 전용 질문은 빼고 묻습니다(경쟁사도).' : ''}
               </>
             )}
             {!isDesktop && (

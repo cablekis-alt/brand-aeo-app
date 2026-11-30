@@ -32,7 +32,7 @@ import { baseFingerprint, recordCompetitorMeasurement } from './tenantCompetitor
 import type { FileResultStore } from './store.js';
 import type { TenantConfig } from './types.js';
 import { adviseBaseline, type BaselineAdvice } from '../src/lib/cohortBaseline.js';
-import { examKeyOf } from '../src/lib/cohortExam.js';
+import { examKeyOf, ownUnnamedQuestions, ownUnnamedSkippable, withoutOwnUnnamed } from '../src/lib/cohortExam.js';
 import { readCompetitorRefreshWeeks } from './competitorRefreshStore.js';
 import type { WeeklyScorecard } from '../src/prompts/b8-report.js';
 
@@ -109,6 +109,11 @@ interface MeasureOptions {
    */
   selfOnly?: boolean;
   /**
+   * 이번 측정에서 전용 이름 없는 질문을 빼고 묻는다(측정 화면의 「전용 질문 포함」을 끔 — pipeline.ts skipOwnUnnamed). 함께 재는
+   * 경쟁사도 넘겨받은 전용 질문을 빼고 물어 같은 시험지로 둔다. 이번 주 카드를 다시 쓸 때도 같은 방식으로 잰 카드만 쓴다.
+   */
+  skipOwnUnnamed?: boolean;
+  /**
    * 리포트(report.md)를 기다리지 않고 측정을 끝낸다(pipeline.ts deferReport) — 측정 화면에서 시작한 측정. 함께 재는 경쟁사도
    * 같다. 리포트 저장이 실패해도 측정은 성공으로 남는다(점수 · 카드는 이미 저장됐다).
    */
@@ -133,6 +138,8 @@ export async function reusableThisWeek(
   tenant: TenantConfig,
   store: FileResultStore,
   weekOf: string,
+  /** 이번 측정이 전용 이름 없는 질문을 빼고 묻는가 — 그 주 카드도 같은 방식으로 잰 것이어야 다시 쓴다. */
+  skipOwnUnnamed = false,
 ): Promise<{ ok: boolean; reason?: string }> {
   const history = await store.getScorecardHistory(tenant.tenantId, 12);
   const card = history.find((item) => item.weekOf === weekOf);
@@ -144,6 +151,9 @@ export async function reusableThisWeek(
   }
   if (card.questionBankVersion !== tenant.questionBankVersion) {
     return { ok: false, reason: `질문지 다름(${card.questionBankVersion ?? '기록 없음'} → ${tenant.questionBankVersion})` };
+  }
+  if ((card.ownUnnamedSkipped === true) !== skipOwnUnnamed) {
+    return { ok: false, reason: card.ownUnnamedSkipped ? '전용 질문을 빼고 잰 카드' : '전용 질문까지 물은 카드' };
   }
 
   const judgeNow = resolveJudgeEngineId();
@@ -184,9 +194,16 @@ export interface MeasurePreview {
   baseline: BaselineAdvice;
   /** 경쟁사 다시 재는 주기(주) — 없으면 null(조건이 바뀔 때만). */
   refreshWeeks: number | null;
+  /**
+   * 이 브랜드 지금 질문지의 전용 이름 없는 질문 수와, 측정 화면이 「전용 질문 포함」을 끌 수 있는가(cohortExam.ts ownUnnamedSkippable).
+   * 질문지가 아직 없으면 count 0 · skippable false.
+   */
+  ownUnnamed: { count: number; skippable: boolean };
+  /** 이 계획을 낸 방식 — 전용 질문을 빼고 잴 때의 계획인가. */
+  skipOwnUnnamed: boolean;
 }
 
-export async function measurePreview(tenant: TenantConfig, store: FileResultStore): Promise<MeasurePreview> {
+export async function measurePreview(tenant: TenantConfig, store: FileResultStore, skipOwnUnnamed = false): Promise<MeasurePreview> {
   const weekOf = getIsoWeekString(new Date());
   const judgeEngine = resolveJudgeEngineId();
   let engines: string[] = [];
@@ -200,7 +217,7 @@ export async function measurePreview(tenant: TenantConfig, store: FileResultStor
   const candidates = tenant.cohortOnly || tenant.autoCohort === false || !tenant.competitors?.length ? [] : selectCohortTargets(tenant, runtime);
   const targets = await Promise.all(
     candidates.map(async (t) => {
-      const v = await reusableThisWeek(t, store, weekOf);
+      const v = await reusableThisWeek(t, store, weekOf, skipOwnUnnamed);
       return { tenantId: t.tenantId, brandName: t.brandName, reusable: v.ok, reason: v.ok ? null : (v.reason ?? null) };
     }),
   );
@@ -227,17 +244,22 @@ export async function measurePreview(tenant: TenantConfig, store: FileResultStor
     readCompetitorRefreshWeeks(tenant.tenantId),
   ]);
   // 지금 질문지의 시험지 서명 — 전용 질문이 바뀌었으면 마지막 카드와 다르다. 질문지가 아직 없으면 마지막 카드로 본다.
+  // 전용 질문을 빼고 재면 이번에 물을 질문의 서명이다.
   const bankNow = await store.getQuestionBank(tenant.tenantId, tenant.questionBankVersion).catch(() => null);
+  const skippable = bankNow ? ownUnnamedSkippable(bankNow.questions) : false;
+  const skip = skipOwnUnnamed && skippable;
+  const askedNow = bankNow ? (skip ? withoutOwnUnnamed(bankNow.questions) : bankNow.questions) : null;
   const baseline = adviseBaseline({
     weekOf,
     anchor,
     peers: peerCards,
     enginesNow: engines,
     judgeEngineNow: judgeEngine,
-    examKeyNow: bankNow ? examKeyOf(bankNow.questions) : null,
+    examKeyNow: askedNow ? examKeyOf(askedNow) : null,
     refreshWeeks,
   });
-  return { weekOf, engines, enginesError, judgeEngine, targets, peers, baseline, refreshWeeks };
+  const ownUnnamed = { count: bankNow ? ownUnnamedQuestions(bankNow.questions).length : 0, skippable };
+  return { weekOf, engines, enginesError, judgeEngine, targets, peers, baseline, refreshWeeks, ownUnnamed, skipOwnUnnamed: skip };
 }
 
 type CohortKey = { industry: string; region: string; weekOf: string };
@@ -336,6 +358,7 @@ async function measureSelf(
       deferReport: options.backgroundReport === true,
       selfOnly: options.selfOnly === true,
       inCohortRun: options.inCohortRun === true,
+      skipOwnUnnamed: options.skipOwnUnnamed === true,
     });
   } finally {
     clearActiveMeasure(tenant.tenantId);
@@ -481,7 +504,7 @@ async function measureAndBakeRun(
   if (options.reuseCohort && cohortTargets.length > 0) {
     const weekOf = getIsoWeekString(new Date());
     const checks = await Promise.all(
-      cohortTargets.map(async (target) => ({ target, verdict: await reusableThisWeek(target, store, weekOf) })),
+      cohortTargets.map(async (target) => ({ target, verdict: await reusableThisWeek(target, store, weekOf, options.skipOwnUnnamed === true) })),
     );
     const reused = checks.filter((c) => c.verdict.ok);
     for (const { target, verdict } of checks) {
@@ -541,6 +564,7 @@ async function measureAndBakeRun(
               const result = await measureAndBake(target, store, {
                 deferBake: true,
                 inCohortRun: true,
+                skipOwnUnnamed: options.skipOwnUnnamed === true,
                 backgroundReport: options.backgroundReport,
                 ...(groupId ? { runId: groupId } : {}),
                 parentTenantId: tenant.tenantId,

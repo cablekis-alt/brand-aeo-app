@@ -1062,7 +1062,10 @@ function CompareWithCustomer({
   const mine = history.at(-1) ?? null
   // 같은 질문으로 쟀는지 — 버전 이름만으로는 모른다(W36은 브랜드마다 「v1」인데 질문 문장이 달랐다).
   // 브랜드 현황(server/portfolio.ts)과 같이 이름 없는 질문의 문장 집합을 견준다. 못 읽으면 다르다고 본다.
-  const basisKey = competitor && mine ? `${competitor.tenantId}|${competitor.questionBankVersion}|${mine.tenantId}|${mine.questionBankVersion}` : ''
+  const basisKey =
+    competitor && mine
+      ? `${competitor.tenantId}|${competitor.questionBankVersion}|${competitor.ownUnnamedSkipped ? 1 : 0}|${mine.tenantId}|${mine.questionBankVersion}|${mine.ownUnnamedSkipped ? 1 : 0}`
+      : ''
   const [sameQuestions, setSameQuestions] = useState<{ key: string; match: QuestionMatch | null } | null>(null)
   useEffect(() => {
     if (!competitor || !mine || !competitor.questionBankVersion || !mine.questionBankVersion || !sameCohort(competitor, mine)) return
@@ -1074,7 +1077,7 @@ function CompareWithCustomer({
       loadQuestionBank(mine.tenantId, mine.questionBankVersion),
     ])
       .then(([a, b]) => {
-        if (alive) setSameQuestions({ key: basisKey, match: compareGeneralQuestions(generalQuestionTexts(b), generalQuestionTexts(a)) })
+        if (alive) setSameQuestions({ key: basisKey, match: compareGeneralQuestions(generalQuestionTexts(b, mine), generalQuestionTexts(a, competitor)) })
       })
       .catch((err: unknown) => {
         console.error('[CompareWithCustomer] 질문지를 읽지 못해 다른 질문지로 봅니다', err)

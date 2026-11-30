@@ -36,7 +36,7 @@ import { aggregateWeeklyMetrics, ciBounds } from './aggregate.js';
 import { analyzeCitationSources, urlHost } from './citationSources.js';
 import { cohortRankingEntities } from './cohortEntities.js';
 import { ensureComposedQuestionBank } from './cohortQuestionBank.js';
-import { examKeyOf, examQuestionsFor } from '../src/lib/cohortExam.js';
+import { examKeyOf, examQuestionsFor, withoutOwnUnnamed } from '../src/lib/cohortExam.js';
 import { sameCohort } from '../src/lib/brandVariant.js';
 import { nextBankVersion } from './questionHandoff.js';
 import { computeEeatAnalysis } from './eeat.js';
@@ -654,6 +654,8 @@ export function aggregateScorecard(
   /** 그 주차에 실제로 쓴 모델(엔진 id → 모델명). 원문 레코드에서 뽑아 넘긴다. */
   modelsUsed: Record<string, string>,
   judgeModel: string | undefined,
+  /** 전용 이름 없는 질문을 빼고 물었다(PipelineOptions.skipOwnUnnamed로 실제로 뺀 질문이 있을 때). */
+  ownUnnamedSkipped = false,
 ): WeeklyScorecard {
   const m = aggregateWeeklyMetrics(tenant, questions, analyses);
 
@@ -705,6 +707,7 @@ export function aggregateScorecard(
     ...(judgeModel ? { judgeModel } : {}),
     questionBankVersion: tenant.questionBankVersion,
     ...(examKeyOf(questions) ? { examKey: examKeyOf(questions) } : {}),
+    ...(ownUnnamedSkipped ? { ownUnnamedSkipped: true } : {}),
   };
 }
 
@@ -737,6 +740,11 @@ export interface PipelineOptions {
    */
   selfOnly?: boolean;
   inCohortRun?: boolean;
+  /**
+   * 이번 측정에서 전용 이름 없는 질문(고객 자기 전용 · 경쟁사가 넘겨받은 것)을 빼고 묻는다 — 측정 화면의 「전용 질문 포함」을 끈 측정.
+   * 질문지는 그대로 두고 물을 질문만 거른다. 카드에 ownUnnamedSkipped를 적어 같은 조건 비교가 질문지 다름으로 본다.
+   */
+  skipOwnUnnamed?: boolean;
 }
 
 /**
@@ -754,6 +762,7 @@ export function weekCardKeepReason(existing: WeeklyScorecard | undefined, next: 
     existing.industry === next.industry &&
     existing.region === next.region &&
     existing.questionBankVersion === next.questionBankVersion &&
+    (existing.ownUnnamedSkipped === true) === (next.ownUnnamedSkipped === true) &&
     existing.judgeEngine === next.judgeEngine;
   if (!sameConditions) return null;
   const before = existing.enginesUsed ?? [];
@@ -884,7 +893,13 @@ export async function runWeeklyPipeline(
   // 경쟁사는 같은 코호트 고객의 전용 이름 없는 질문까지 받는다(같은 시험지). 그 질문이 바뀌었으면 질문지 판을 먼저 올린다.
   const aligned = await alignCohortExam(tenant, store);
   tenant = aligned.tenant;
-  const questions = await ensureQuestionBank(tenant, store, aligned.exam);
+  const bankQuestions = await ensureQuestionBank(tenant, store, aligned.exam);
+  // 「전용 질문 포함」을 끈 측정은 이번에만 전용 이름 없는 질문을 빼고 묻는다 — 질문지는 그대로 둔다.
+  const questions = options.skipOwnUnnamed ? withoutOwnUnnamed(bankQuestions) : bankQuestions;
+  const ownUnnamedSkipped = questions.length < bankQuestions.length;
+  if (ownUnnamedSkipped) {
+    console.log(`[B1] ${tenant.tenantId} 전용 이름 없는 질문 ${bankQuestions.length - questions.length}개를 빼고 묻습니다(${questions.length}개)`);
+  }
   throwIfMeasureCancelled(tenant.tenantId);
   const { calls: rawCalls, plannedByEngine, engineIssues } = await collectRawCalls(tenant, questions, weekOf);
 
@@ -956,6 +971,7 @@ export async function runWeeklyPipeline(
     cohortScorecards,
     modelsUsed,
     judgeModel,
+    ownUnnamedSkipped,
   );
 
   const weekCardKept = (options.selfOnly ? weekCardKeepReason(history.find((h) => h.weekOf === weekOf), scorecard) : null) ?? undefined;

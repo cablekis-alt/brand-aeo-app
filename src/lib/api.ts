@@ -344,11 +344,12 @@ export async function measureTenantAll(
   tenantId: string,
   reuseCohort = false,
   selfOnly = false,
+  skipOwnUnnamed = false,
 ): Promise<{ brandName?: string; aeoScore?: number; weekOf?: string; weekCardKept?: string }> {
   const res = await fetch(`/api/tenants/${encodeURIComponent(tenantId)}/measure`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reuseCohort, selfOnly }),
+    body: JSON.stringify({ reuseCohort, selfOnly, skipOwnUnnamed }),
   })
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string; cancelled?: boolean; busy?: boolean }
@@ -415,6 +416,10 @@ export interface MeasurePreview {
   baseline?: BaselineAdvice
   /** 경쟁사 다시 재는 주기(주) — null이면 조건이 바뀔 때만. 옛 서버면 없다. */
   refreshWeeks?: number | null
+  /** 전용 이름 없는 질문 수 · 「전용 질문 포함」을 끌 수 있는가(server/measureAndBake.ts). 옛 서버면 없다. */
+  ownUnnamed?: { count: number; skippable: boolean }
+  /** 이 계획이 전용 질문을 빼고 잴 때의 것인가. 옛 서버면 없다. */
+  skipOwnUnnamed?: boolean
 }
 
 /** 경쟁사 다시 재는 주기를 바꾼다 — null(조건이 바뀔 때만) · 4 · 8 · 12주. 로컬 백엔드 전용. 실패하면 throw. */
@@ -431,8 +436,8 @@ export async function saveCompetitorRefreshWeeks(tenantId: string, weeks: number
 }
 
 /** 측정 전 계획 — 로컬 백엔드 전용. 못 읽으면 throw한다(화면은 미리 확인 없이도 측정할 수 있다). */
-export async function loadMeasurePreview(tenantId: string): Promise<MeasurePreview> {
-  const res = await fetch(`/api/tenants/${encodeURIComponent(tenantId)}/measure-preview`)
+export async function loadMeasurePreview(tenantId: string, skipOwnUnnamed = false): Promise<MeasurePreview> {
+  const res = await fetch(`/api/tenants/${encodeURIComponent(tenantId)}/measure-preview${skipOwnUnnamed ? '?skipOwnUnnamed=1' : ''}`)
   const body = (await res.json().catch(() => null)) as (MeasurePreview & { error?: string }) | null
   if (!res.ok || !body) throw new Error(body?.error || `측정 계획을 읽지 못했습니다 (HTTP ${res.status})`)
   return body

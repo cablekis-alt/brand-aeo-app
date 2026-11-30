@@ -167,6 +167,11 @@ export interface WeeklyScorecard {
    * 같은 값이면 같은 시험지다. 없거나 ''이면 그런 질문이 없다(옛 카드는 기록이 없다).
    */
   examKey?: string;
+  /**
+   * 이 측정에서 브랜드 전용 이름 없는 질문을 빼고 물었다(측정 화면의 「전용 질문 포함」을 끔 — src/lib/cohortExam.ts withoutOwnUnnamed).
+   * 질문지 판이 같아도 물은 질문이 달라, 같은 조건 비교에서는 질문지가 다른 것으로 본다(src/lib/comparability.ts). 없으면 모두 물었다.
+   */
+  ownUnnamedSkipped?: boolean;
   hallucinationFlags: string[]; // B5-D contradicted 주장 요약
   enginesUsed?: string[]; // 실제로 응답을 수집한 엔진(성공 호출 기준). 구버전 스코어카드엔 없을 수 있어 선택.
   // 이 주차를 판정한 엔진('gemini'|'claude'|'openai'|'mock'). 판단 엔진이 바뀌면 같은 응답에서

@@ -136,11 +136,11 @@ export function cohortRows(
       : [...byId.values()].map((c) => ({ tenantId: c.tenantId, score: c.aeoScore.current, weekOf: null as string | null }))
   if (!base.some((b) => b.tenantId === card.tenantId)) base.push({ tenantId: card.tenantId, score: card.aeoScore.current, weekOf: null })
   const scores = base.map((b) => b.score)
-  const selfGeneral = generalQuestionTexts(banks[card.tenantId])
+  const selfGeneral = generalQuestionTexts(banks[card.tenantId], card)
   const rows = base.map((b) => {
     const c = byId.get(b.tenantId) ?? null
     const isSelf = b.tenantId === card.tenantId
-    const general = c ? generalQuestionTexts(banks[b.tenantId]) : null
+    const general = c ? generalQuestionTexts(banks[b.tenantId], c) : null
     const questionMatch = isSelf ? null : compareGeneralQuestions(selfGeneral, general)
     const { position, tied } = positionOf(b.score, scores)
     return {

@@ -32,7 +32,23 @@ export function ownUnnamedQuestions(questions: QuestionSpec[]): QuestionSpec[] {
   return questions.filter((q) => isScoredAgnostic(q) && !q.cohortShared && !q.examFrom)
 }
 
-/** 시험지 서명 — 공통 질문 밖의 이름 없는 질문(자기 전용 + 넘겨받은 것) 문장 집합의 지문. 없으면 ''. */
+/**
+ * 이번 측정에서 전용 이름 없는 질문을 뺀 질문 — 코호트 공통 질문 밖의 이름 없는 질문(고객 자기 전용 · 경쟁사가 넘겨받은 것)을 뺀다
+ * (2026-11-30 결정: 측정 화면에서 26개를 통째로 켜고 끈다). 공통 질문 · 이름 넣은 질문 · 실증 질문은 그대로다. 공통 질문이 없는
+ * 질문지(코호트 공통 질문지를 쓰지 않는 브랜드)는 이름 없는 질문을 모두 잃으므로 빼지 않는다 — ownUnnamedSkippable로 먼저 본다.
+ */
+export function withoutOwnUnnamed(questions: QuestionSpec[]): QuestionSpec[] {
+  if (!ownUnnamedSkippable(questions)) return questions
+  return questions.filter((q) => !(isScoredAgnostic(q) && !q.cohortShared))
+}
+
+/** 전용 이름 없는 질문을 뺄 수 있는가 — 뺄 질문이 있고, 빼도 공통 질문이 남는다. */
+export function ownUnnamedSkippable(questions: QuestionSpec[]): boolean {
+  const scored = questions.filter(isScoredAgnostic)
+  return scored.some((q) => q.cohortShared) && scored.some((q) => !q.cohortShared)
+}
+
+/** 시험지 서명 —공통 질문 밖의 이름 없는 질문(자기 전용 + 넘겨받은 것) 문장 집합의 지문. 없으면 ''. */
 export function examKeyOf(questions: QuestionSpec[]): string {
   const keys = [...new Set(questions.filter((q) => isScoredAgnostic(q) && !q.cohortShared).map((q) => textKey(q.text)))].sort()
   if (keys.length === 0) return ''

@@ -32,8 +32,14 @@ export interface ConditionDiff {
 
 type Card = Pick<
   WeeklyScorecard,
-  'weekOf' | 'enginesUsed' | 'judgeEngine' | 'modelsUsed' | 'judgeModel' | 'questionBankVersion' | 'repeatsPerQuestion'
+  'weekOf' | 'enginesUsed' | 'judgeEngine' | 'modelsUsed' | 'judgeModel' | 'questionBankVersion' | 'repeatsPerQuestion' | 'ownUnnamedSkipped'
 >
+
+/** 질문지 조건의 값 — 판 + 전용 이름 없는 질문을 빼고 물었으면 「전용 질문 뺌」(같은 판이어도 물은 질문이 다르다). */
+function bankLabel(c: Card): string | null {
+  if (!c.questionBankVersion) return null
+  return c.ownUnnamedSkipped ? `${c.questionBankVersion} · 전용 질문 뺌` : c.questionBankVersion
+}
 
 /** 엔진 이름 — src/lib/format.ts ENGINE_LABEL과 같다(런타임 import를 두지 않으려 따로 둔다). */
 const ENGINE_NAME: Record<string, string> = { openai: 'ChatGPT', gemini: 'Gemini', claude: 'Claude', perplexity: 'Perplexity', mock: '목(테스트)' }
@@ -96,7 +102,7 @@ export function compareConditions(prev: Card, cur: Card, opts: { engine?: string
 
   const jm = tri('판정 모델', prev.judgeModel ?? null, cur.judgeModel ?? null)
   if (jm) out.push(jm)
-  const q = tri('질문지', prev.questionBankVersion ?? null, cur.questionBankVersion ?? null)
+  const q = tri('질문지', bankLabel(prev), bankLabel(cur))
   if (q) out.push(q)
   const r = tri(
     '반복 횟수',

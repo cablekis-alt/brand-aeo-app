@@ -113,8 +113,8 @@ export async function buildPortfolio(tenants: TenantConfig[], store: ResultStore
   const textsOf = (card: WeeklyScorecard): Promise<Set<string> | null> => {
     const version = card.questionBankVersion;
     if (!version) return Promise.resolve(null);
-    const key = `${card.tenantId}|${version}`;
-    if (!bankCache.has(key)) bankCache.set(key, store.getQuestionBank(card.tenantId, version).then(generalQuestionTexts));
+    const key = `${card.tenantId}|${version}|${card.ownUnnamedSkipped ? 'common' : 'all'}`;
+    if (!bankCache.has(key)) bankCache.set(key, store.getQuestionBank(card.tenantId, version).then((bank) => generalQuestionTexts(bank, card)));
     return bankCache.get(key)!;
   };
 

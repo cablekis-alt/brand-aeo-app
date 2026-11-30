@@ -430,10 +430,12 @@ app.post('/api/tenants/:tenantId/measure', async (req, res) => {
     }
     // reuseCohort=true면 이번 주 카드가 이미 있는(같은 엔진으로 잰) 경쟁사는 다시 재지 않는다. selfOnly=true면 이 브랜드만 잰다.
     // 화면은 리포트(report.md)를 기다리지 않는다 — 점수 · 카드가 저장되면 끝낸다(measureAndBake backgroundReport).
-    const body = (req.body ?? {}) as { reuseCohort?: unknown; selfOnly?: unknown };
+    // skipOwnUnnamed=true면 이번 측정만 전용 이름 없는 질문을 빼고 묻는다(함께 재는 경쟁사도).
+    const body = (req.body ?? {}) as { reuseCohort?: unknown; selfOnly?: unknown; skipOwnUnnamed?: unknown };
     const result = await measureAndBake(tenant, store, {
       reuseCohort: body.reuseCohort === true,
       selfOnly: body.selfOnly === true,
+      skipOwnUnnamed: body.skipOwnUnnamed === true,
       backgroundReport: true,
     });
     res.json(result);
@@ -458,7 +460,8 @@ app.get('/api/tenants/:tenantId/measure-preview', async (req, res) => {
       res.status(404).json({ error: `tenant not found: ${req.params.tenantId}` });
       return;
     }
-    res.json(await measurePreview(tenant, store));
+    // skipOwnUnnamed=1이면 「전용 질문 포함」을 끈 측정의 계획(다시 쓸 경쟁사 카드 · 권장 방식이 달라진다).
+    res.json(await measurePreview(tenant, store, req.query.skipOwnUnnamed === '1'));
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }

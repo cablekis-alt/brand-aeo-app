@@ -130,7 +130,9 @@ export function adviseBaseline(input: {
         : card.judgeEngine && card.judgeEngine !== input.judgeEngineNow
           ? '판정 엔진이 지금과 다름'
           : (card.examKey ?? '') !== examNow
-            ? '이 브랜드 전용 질문을 받지 않은 기록(시험지 다름)'
+            ? examNow
+              ? '이 브랜드 전용 질문을 받지 않은 기록(시험지 다름)'
+              : '전용 질문까지 받은 기록 — 이번에는 전용 질문을 뺌(시험지 다름)'
             : input.anchor && !sameMeasureConditions(card, input.anchor)
             ? `이 브랜드 마지막 측정과 조건 다름(${compareConditions(card, input.anchor)
                 .filter((d) => d.dimension !== '질문지')

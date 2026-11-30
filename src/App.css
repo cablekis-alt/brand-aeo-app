@@ -1147,6 +1147,23 @@
   cursor: not-allowed;
   opacity: 0.6;
 }
+/* 브랜드 전용 이름 없는 질문 켜고 끄기 — 측정 방식 바로 아래, 같은 글자 크기. */
+.measure-own-unnamed {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+.measure-own-unnamed input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+.measure-own-unnamed:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
 .measure-plan-note {
   margin: 6px 0 0;
 }

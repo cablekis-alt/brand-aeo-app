@@ -47,12 +47,18 @@ export function withoutProbes<T extends { questionId: string }>(
   return analyses.filter((a) => !probes.has(a.questionId))
 }
 
-/** 점수에 세는 이름 없는 질문의 문장 집합. 은행이 없으면 null. */
+/**
+ * 점수에 세는 이름 없는 질문의 문장 집합. 은행이 없으면 null. card가 전용 이름 없는 질문을 빼고 잰 카드(ownUnnamedSkipped)면 그
+ * 측정에서 실제로 물은 공통 질문만 센다(src/lib/cohortExam.ts withoutOwnUnnamed와 같은 규칙 — 공통 질문이 없는 은행은 그대로).
+ */
 export function generalQuestionTexts(
-  bank: { questions: { category: QuestionCategory; text: string; probe?: boolean }[] } | null | undefined,
+  bank: { questions: { category: QuestionCategory; text: string; probe?: boolean; cohortShared?: boolean }[] } | null | undefined,
+  card?: { ownUnnamedSkipped?: boolean } | null,
 ): Set<string> | null {
   if (!bank) return null
-  return new Set(bank.questions.filter(isScoredAgnostic).map((q) => q.text.trim()))
+  const scored = bank.questions.filter(isScoredAgnostic)
+  const asked = card?.ownUnnamedSkipped && scored.some((q) => q.cohortShared) ? scored.filter((q) => q.cohortShared) : scored
+  return new Set(asked.map((q) => q.text.trim()))
 }
 
 /**
