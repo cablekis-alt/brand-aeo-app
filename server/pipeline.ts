@@ -36,12 +36,15 @@ import { aggregateWeeklyMetrics, ciBounds } from './aggregate.js';
 import { analyzeCitationSources, urlHost } from './citationSources.js';
 import { cohortRankingEntities } from './cohortEntities.js';
 import { ensureComposedQuestionBank } from './cohortQuestionBank.js';
+import { examKeyOf, examQuestionsFor } from '../src/lib/cohortExam.js';
+import { sameCohort } from '../src/lib/brandVariant.js';
+import { nextBankVersion } from './questionHandoff.js';
 import { computeEeatAnalysis } from './eeat.js';
 import { preserveUnrecordedWeekFile } from './preserveWeekFile.js';
 import { computeCohortRank, movingAverage4 } from './scoring.js';
 import type { QuestionBank, ResultStore, RunMeta } from './store.js';
 import { baseFingerprint, overrideApplies, readCompetitorOverride } from './tenantCompetitorsStore.js';
-import { findBakedTenant, loadRuntimeTenants, loadTenantWithoutCompetitorEdit } from './tenantRegistry.js';
+import { findBakedTenant, freshBankVersion, loadRuntimeTenants, loadTenantWithoutCompetitorEdit, setOverlayBankVersion } from './tenantRegistry.js';
 import { bankQuestionsDiffer, hasBundledBanks, readBundledBank } from './bundledBanks.js';
 import type {
   CompetitorMentionDetail,
@@ -159,13 +162,18 @@ async function assertBundledBank(tenant: TenantConfig, store: ResultStore): Prom
 }
 
 /** B1 — 질문 은행은 버전당 1회만 생성하고 이후 주차에는 재사용한다 (버전을 바꾸면 재생성). */
-export async function ensureQuestionBank(tenant: TenantConfig, store: ResultStore): Promise<QuestionSpec[]> {
+export async function ensureQuestionBank(
+  tenant: TenantConfig,
+  store: ResultStore,
+  /** 경쟁사가 넘겨받을 고객 전용 질문(alignCohortExam) — 코호트 공통 질문지를 쓰는 경쟁사만. */
+  exam?: QuestionSpec[],
+): Promise<QuestionSpec[]> {
   await assertBundledBank(tenant, store);
   await assertDerivedBankInUse(tenant, store);
   // 코호트 공통 질문지를 쓰는 브랜드는 일반 질문을 코호트 은행에서 가져온다. 아래의 60% 하한
   // 보정(enforceAgnosticQuota)은 거치지 않는다 — 브랜드 전용 질문을 일반 질문으로 승격하면
   // 코호트가 공유하지 않는 일반 질문이 섞인다.
-  if (tenant.cohortQuestionBank) return ensureComposedQuestionBank(tenant, store, await regenerateOrigin(tenant, store), loadRuntimeTenants);
+  if (tenant.cohortQuestionBank) return ensureComposedQuestionBank(tenant, store, await regenerateOrigin(tenant, store), loadRuntimeTenants, exam);
 
   const quota = agnosticQuota(tenant.questionBankSize);
   const names = brandAndCompetitorNames(tenant);
@@ -696,6 +704,7 @@ export function aggregateScorecard(
     ...(Object.keys(modelsUsed).length > 0 ? { modelsUsed } : {}),
     ...(judgeModel ? { judgeModel } : {}),
     questionBankVersion: tenant.questionBankVersion,
+    ...(examKeyOf(questions) ? { examKey: examKeyOf(questions) } : {}),
   };
 }
 
@@ -821,6 +830,47 @@ async function writeWeeklyReport(
   return reportResult.text;
 }
 
+/**
+ * 경쟁사(비교용 브랜드)의 시험지 맞추기 — 같은 코호트 고객 브랜드들의 전용 이름 없는 질문을 모아(src/lib/cohortExam.ts) 넘겨받을
+ * 질문으로 준다. 지금 판 질문지가 이미 있는데 시험지 서명이 다르면(고객 전용 질문이 생기거나 바뀜) 판을 다음 번호로 올리고 오버레이에
+ * 적는다 — 지난 주차는 자기 판 질문지를 그대로 읽는다. 고객 브랜드 · 공통 질문지를 쓰지 않는 브랜드는 그대로 돌려준다.
+ *
+ * 고객 질문지가 아직 없으면 그 고객 몫은 빠진다 — 함께 재는 측정은 경쟁사보다 먼저 고객 질문지를 만든다(measureAndBake.ts).
+ */
+export async function alignCohortExam(
+  tenant: TenantConfig,
+  store: ResultStore,
+): Promise<{ tenant: TenantConfig; exam: QuestionSpec[] | undefined }> {
+  if (!tenant.cohortOnly || !tenant.cohortQuestionBank) return { tenant, exam: undefined };
+  const runtime = await loadRuntimeTenants();
+  const clients = runtime.filter((t) => !t.cohortOnly && t.cohortQuestionBank && sameCohort(t, tenant));
+  const banks = (
+    await Promise.all(
+      clients.map(async (c) => {
+        const bank = await store.getQuestionBank(c.tenantId, c.questionBankVersion);
+        if (!bank) console.warn(`[시험지] ${tenant.tenantId}: 고객 ${c.tenantId} 질문지 ${c.questionBankVersion}이 아직 없어 그 전용 질문은 넣지 않습니다`);
+        return bank ? { tenantId: c.tenantId, questions: bank.questions } : null;
+      }),
+    )
+  ).filter((b): b is { tenantId: string; questions: QuestionSpec[] } => b !== null);
+  const examFor = (version: string) => examQuestionsFor(banks, { version, industry: tenant.industry, region: tenant.region });
+  const existing = await store.getQuestionBank(tenant.tenantId, tenant.questionBankVersion);
+  if (!existing || examKeyOf(existing.questions) === examKeyOf(examFor(tenant.questionBankVersion))) {
+    return { tenant, exam: examFor(tenant.questionBankVersion) };
+  }
+  // 저장소 설정(tenants.config.json)에 박힌 경쟁사는 오버레이에 판을 써도 무시된다 — 새 판을 담은 릴리스가 있어야 한다.
+  if (await findBakedTenant(tenant.tenantId)) {
+    throw new Error(
+      `${tenant.brandName}(${tenant.tenantId}) — 고객 전용 질문이 바뀌어 질문지 판을 올려야 하는데 저장소 설정 브랜드라 앱에서 올릴 수 없습니다. ` +
+        '새 판을 담은 앱 업데이트가 필요합니다.',
+    );
+  }
+  const next = await freshBankVersion(tenant.tenantId, nextBankVersion(tenant.questionBankVersion, []));
+  await setOverlayBankVersion(tenant.tenantId, next);
+  console.log(`[시험지] ${tenant.tenantId} 고객 전용 질문이 바뀌어 질문지 ${tenant.questionBankVersion} → ${next}`);
+  return { tenant: { ...tenant, questionBankVersion: next }, exam: examFor(next) };
+}
+
 /** 파이프라인 진입점. 스케줄러(B2)가 테넌트별로 주 1회 이 함수를 호출한다. */
 export async function runWeeklyPipeline(
   tenant: TenantConfig,
@@ -831,7 +881,10 @@ export async function runWeeklyPipeline(
   const weekOf = getIsoWeekString(now);
   const startedAt = new Date().toISOString();
 
-  const questions = await ensureQuestionBank(tenant, store);
+  // 경쟁사는 같은 코호트 고객의 전용 이름 없는 질문까지 받는다(같은 시험지). 그 질문이 바뀌었으면 질문지 판을 먼저 올린다.
+  const aligned = await alignCohortExam(tenant, store);
+  tenant = aligned.tenant;
+  const questions = await ensureQuestionBank(tenant, store, aligned.exam);
   throwIfMeasureCancelled(tenant.tenantId);
   const { calls: rawCalls, plannedByEngine, engineIssues } = await collectRawCalls(tenant, questions, weekOf);
 

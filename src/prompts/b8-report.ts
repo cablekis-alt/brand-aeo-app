@@ -162,6 +162,11 @@ export interface WeeklyScorecard {
      */
     members?: { tenantId: string; aeoScore: number; weekOf?: string }[];
   };
+  /**
+   * 시험지 서명 — 코호트 공통 질문 밖의 이름 없는 질문(고객 전용 · 경쟁사가 넘겨받은 고객 전용) 문장 집합의 지문(src/lib/cohortExam.ts).
+   * 같은 값이면 같은 시험지다. 없거나 ''이면 그런 질문이 없다(옛 카드는 기록이 없다).
+   */
+  examKey?: string;
   hallucinationFlags: string[]; // B5-D contradicted 주장 요약
   enginesUsed?: string[]; // 실제로 응답을 수집한 엔진(성공 호출 기준). 구버전 스코어카드엔 없을 수 있어 선택.
   // 이 주차를 판정한 엔진('gemini'|'claude'|'openai'|'mock'). 판단 엔진이 바뀌면 같은 응답에서

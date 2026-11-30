@@ -1,10 +1,11 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_RECOMMEND_MIN,
   bannedNames,
   generateBrandUnnamedQuestions,
 } from './probeQuestions.js';
+import { examKeyOf } from '../src/lib/cohortExam.js';
 import {
   agnosticQuota,
   buildBrandQuestionBankPrompt,
@@ -13,7 +14,7 @@ import {
   questionMentionsName,
 } from '../src/prompts/b1-question-bank.js';
 import type { QuestionSpec } from '../src/prompts/types.js';
-import { BUNDLED_COHORT_BANK_DIR, COHORT_BANK_DIR } from './appPaths.js';
+import { BUNDLED_COHORT_BANK_DIR, COHORT_BANK_DIR, PIPELINE_DATA_DIR } from './appPaths.js';
 import { getJudgeClient } from './engines/index.js';
 import { parseJsonLoose } from './jsonParse.js';
 import { tagJourneyStages } from './journeyStage.js';
@@ -229,11 +230,21 @@ export async function ensureComposedQuestionBank(
   origin?: QuestionBank['regeneratedFrom'],
   /** 등록된 브랜드 전부 — 전용 이름 없는 질문에서 같은 코호트 브랜드 이름을 막는 데 쓴다(만들 때만 부른다). */
   loadRuntime?: () => Promise<TenantConfig[]>,
+  /**
+   * 경쟁사(cohortOnly)가 받을 고객 전용 이름 없는 질문(src/lib/cohortExam.ts examQuestionsFor — id · 판은 이 질문지 것). 공통 질문 뒤에
+   * 넣는다. 이미 있는 질문지의 시험지 서명이 다르면 멈춘다 — 판을 올리는 것은 측정(pipeline.ts alignCohortExam)이 먼저 한다.
+   */
+  exam?: QuestionSpec[],
 ): Promise<QuestionSpec[]> {
   const cohort = await ensureCohortBank(tenant);
   const existing = await store.getQuestionBank(tenant.tenantId, tenant.questionBankVersion);
   if (existing) {
     if (existing.cohortBank?.key === cohort.key && existing.cohortBank.version === cohort.version) {
+      if (tenant.cohortOnly && exam && examKeyOf(existing.questions) !== examKeyOf(exam)) {
+        throw new Error(
+          `${tenant.tenantId} 질문 은행 ${tenant.questionBankVersion}은 지금 고객 전용 질문(시험지)과 다릅니다 — questionBankVersion을 새 값으로 올리세요.`,
+        );
+      }
       return existing.questions;
     }
     throw new Error(
@@ -245,8 +256,22 @@ export async function ensureComposedQuestionBank(
   const judge = getJudgeClient();
   const count = Math.max(0, tenant.questionBankSize - cohort.questions.length);
   let brandQuestions: QuestionSpec[] = [];
+  // 경쟁사(비교용 브랜드)는 시험지가 바뀌어 판만 오른 것이면 앞 판의 자기 이름 질문을 그대로 옮긴다 — AI로 새로 만들면 비용이 들고
+  // 그 브랜드 질문 문장이 바뀐다(같은 코호트 공통 질문지로 만든 가장 최근 판에서, 모자라면 새로 만든다).
+  if (tenant.cohortOnly && count > 0) {
+    const previous = await previousNamedQuestions(tenant, store, cohort);
+    if (previous.length >= count) {
+      brandQuestions = previous.slice(0, count).map((q, i) => ({
+        ...q,
+        questionId: `${tenant.questionBankVersion}-${pad3(i + 1)}`,
+        version: tenant.questionBankVersion,
+        industry: tenant.industry,
+        region: tenant.region,
+      }));
+    }
+  }
   let note: string | undefined;
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS && count > 0; attempt += 1) {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS && count > 0 && brandQuestions.length < count; attempt += 1) {
     const result = await judge.call(
       buildBrandQuestionBankPrompt({
         industry: tenant.industry,
@@ -293,7 +318,7 @@ export async function ensureComposedQuestionBank(
   if (brandQuestions.length < count) {
     throw new Error(`[B1-브랜드] ${tenant.tenantId} 브랜드 전용 질문 생성 실패 — ${count}개를 채우지 못했다.`);
   }
-  brandQuestions = await tagJourneyStages(brandQuestions, judge);
+  if (brandQuestions.some((q) => !q.stage)) brandQuestions = await tagJourneyStages(brandQuestions, judge);
 
   // 브랜드 전용 이름 없는 질문(등록 화면에서 켠 본 브랜드만) — 점수에 센다. 경쟁사는 공통 질문만 받는다.
   // 경쟁사 편집의 「모두 새로 쓰기」로 판만 바뀐 것이면 앞 판의 전용 질문을 그대로 옮긴다 — 그 질문에 맞춰 쓴 글이 있다. 새로 만드는
@@ -324,6 +349,7 @@ export async function ensureComposedQuestionBank(
   const questions: QuestionSpec[] = [
     ...cohort.questions.map((q) => ({ ...q, industry: tenant.industry, region: tenant.region, cohortShared: true })),
     ...unnamedQuestions,
+    ...(tenant.cohortOnly ? (exam ?? []) : []),
     ...brandQuestions,
   ];
   await store.saveQuestionBank(tenant.tenantId, {
@@ -356,4 +382,33 @@ export function renumberUnnamed(questions: QuestionSpec[], tenant: Pick<TenantCo
     region: tenant.region,
     containsBrandName: false,
   }));
+}
+
+/**
+ * 이 브랜드의 앞 판 질문지 가운데 같은 코호트 공통 질문지로 만든 가장 최근 판의 브랜드 이름 질문(공통 · 넘겨받은 질문 · 이름 없는 질문
+ * 빼고, 질문지 순서 그대로). 판 이름은 `v숫자`만 본다. 없으면 빈 목록.
+ */
+async function previousNamedQuestions(
+  tenant: TenantConfig,
+  store: ResultStore,
+  cohort: CohortQuestionBank,
+): Promise<QuestionSpec[]> {
+  let files: string[];
+  try {
+    files = await readdir(path.join(PIPELINE_DATA_DIR, tenant.tenantId, 'question-bank'));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
+  }
+  const versions = files
+    .map((f) => /^(v(\d+))\.json$/.exec(f))
+    .filter((m): m is RegExpExecArray => m !== null && m[1] !== tenant.questionBankVersion)
+    .sort((a, b) => Number(b[2]) - Number(a[2]))
+    .map((m) => m[1]!);
+  for (const version of versions) {
+    const bank = await store.getQuestionBank(tenant.tenantId, version);
+    if (bank?.cohortBank?.key !== cohort.key || bank.cohortBank.version !== cohort.version) continue;
+    return bank.questions.filter((q) => !q.cohortShared && !q.examFrom && q.category !== 'category-agnostic');
+  }
+  return [];
 }

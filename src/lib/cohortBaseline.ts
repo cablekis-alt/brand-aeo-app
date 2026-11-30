@@ -30,9 +30,12 @@ export interface CohortBaseline {
   carried: WeeklyScorecard[]
 }
 
-/** 측정 조건이 같은가 — 질문지 판을 뺀 모든 조건이 바뀌지도, 확인 불가도 아니다. */
+/**
+ * 측정 조건이 같은가 — 질문지 판을 뺀 모든 조건이 바뀌지도, 확인 불가도 아니고, 시험지 서명(고객 전용 이름 없는 질문 — cohortExam.ts)도
+ * 같다. 서명이 없는 카드는 ''로 본다(그런 질문이 없거나 옛 카드).
+ */
 export function sameMeasureConditions(a: WeeklyScorecard, b: WeeklyScorecard): boolean {
-  return compareConditions(a, b).filter((d) => d.dimension !== '질문지').length === 0
+  return compareConditions(a, b).filter((d) => d.dimension !== '질문지').length === 0 && (a.examKey ?? '') === (b.examKey ?? '')
 }
 
 export function selectCohortBaseline(
@@ -109,9 +112,12 @@ export function adviseBaseline(input: {
   peers: { tenantId: string; brandName: string; latest: WeeklyScorecard | null }[]
   enginesNow: string[]
   judgeEngineNow: string
+  /** 이 브랜드 지금 질문지의 시험지 서명(cohortExam.ts examKeyOf). 질문지가 아직 없으면 null — 그때는 마지막 카드로 본다. */
+  examKeyNow?: string | null
   /** 경쟁사 다시 재는 주기(주). null이면 조건이 바뀔 때만. */
   refreshWeeks: number | null
 }): BaselineAdvice {
+  const examNow = input.examKeyNow ?? input.anchor?.examKey ?? ''
   const now = [...input.enginesNow].sort().join(',')
   const peers: BaselinePeer[] = input.peers.map((p) => {
     const card = p.latest
@@ -123,7 +129,9 @@ export function adviseBaseline(input: {
         ? '수집 엔진이 지금과 다름'
         : card.judgeEngine && card.judgeEngine !== input.judgeEngineNow
           ? '판정 엔진이 지금과 다름'
-          : input.anchor && !sameMeasureConditions(card, input.anchor)
+          : (card.examKey ?? '') !== examNow
+            ? '이 브랜드 전용 질문을 받지 않은 기록(시험지 다름)'
+            : input.anchor && !sameMeasureConditions(card, input.anchor)
             ? `이 브랜드 마지막 측정과 조건 다름(${compareConditions(card, input.anchor)
                 .filter((d) => d.dimension !== '질문지')
                 .map((d) => d.dimension)

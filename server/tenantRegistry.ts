@@ -307,6 +307,23 @@ export function replaceOverlayTenant(tenant: TenantConfig): Promise<void> {
 }
 
 /**
+ * 오버레이에 있는 브랜드의 질문지 판만 바꾼다 — 경쟁사(비교용 브랜드)가 넘겨받는 고객 전용 질문(시험지)이 바뀌었을 때(pipeline.ts
+ * alignCohortExam). 다른 칸은 오버레이에 적힌 그대로 둔다(런타임 병합 값을 오버레이에 쓰지 않게). 오버레이에 없으면 던진다.
+ */
+export function setOverlayBankVersion(tenantId: string, questionBankVersion: string): Promise<void> {
+  return serializePersist(async () => {
+    if (!process.env.VERCEL && !packagedDataMode()) {
+      throw new Error('dev 체크아웃에서는 저장소 설정(tenants.config.json)을 직접 고치세요.');
+    }
+    const overlay = await readOverlay();
+    const i = overlay.findIndex((item) => item.tenantId === tenantId);
+    if (i < 0) throw new Error(`오버레이에 없는 브랜드입니다: ${tenantId}`);
+    overlay[i] = { ...overlay[i]!, questionBankVersion };
+    await writeOverlay(overlay);
+  });
+}
+
+/**
  * 오버레이의 브랜드 여럿을 한 번에 바꾼다 — 기본 정보를 고칠 때 고객과 함께 옮기는 경쟁사(brandProfileEditor.ts).
  * 하나라도 오버레이에 없으면 아무것도 쓰지 않는다. 오버레이 파일은 한 번만 쓴다.
  */

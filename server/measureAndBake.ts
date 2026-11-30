@@ -23,7 +23,7 @@ import {
   startRunRecord,
   updateRunRecord,
 } from './measureTracker.js';
-import { resolveCollectionEngines, runWeeklyPipeline } from './pipeline.js';
+import { ensureQuestionBank, resolveCollectionEngines, runWeeklyPipeline } from './pipeline.js';
 import { resolveJudgeEngineId } from './engines/index.js';
 import { getIsoWeekString } from './dateUtil.js';
 import { loadRuntimeTenants, loadTenantWithoutCompetitorEdit, normalizeTenantDraft, persistTenantForRuntime } from './tenantRegistry.js';
@@ -32,6 +32,7 @@ import { baseFingerprint, recordCompetitorMeasurement } from './tenantCompetitor
 import type { FileResultStore } from './store.js';
 import type { TenantConfig } from './types.js';
 import { adviseBaseline, type BaselineAdvice } from '../src/lib/cohortBaseline.js';
+import { examKeyOf } from '../src/lib/cohortExam.js';
 import { readCompetitorRefreshWeeks } from './competitorRefreshStore.js';
 import type { WeeklyScorecard } from '../src/prompts/b8-report.js';
 
@@ -225,7 +226,17 @@ export async function measurePreview(tenant: TenantConfig, store: FileResultStor
     Promise.all(candidates.map(async (t) => ({ tenantId: t.tenantId, brandName: t.brandName, latest: await latestOf(t.tenantId) }))),
     readCompetitorRefreshWeeks(tenant.tenantId),
   ]);
-  const baseline = adviseBaseline({ weekOf, anchor, peers: peerCards, enginesNow: engines, judgeEngineNow: judgeEngine, refreshWeeks });
+  // 지금 질문지의 시험지 서명 — 전용 질문이 바뀌었으면 마지막 카드와 다르다. 질문지가 아직 없으면 마지막 카드로 본다.
+  const bankNow = await store.getQuestionBank(tenant.tenantId, tenant.questionBankVersion).catch(() => null);
+  const baseline = adviseBaseline({
+    weekOf,
+    anchor,
+    peers: peerCards,
+    enginesNow: engines,
+    judgeEngineNow: judgeEngine,
+    examKeyNow: bankNow ? examKeyOf(bankNow.questions) : null,
+    refreshWeeks,
+  });
   return { weekOf, engines, enginesError, judgeEngine, targets, peers, baseline, refreshWeeks };
 }
 
@@ -499,6 +510,14 @@ async function measureAndBakeRun(
   // 만들면 서로 다른 질문지가 된다(ensureCohortBank가 진행 중인 생성을 공유하지만, 먼저 끝내 두면
   // 실패도 여기서 한 번에 드러난다).
   if (tenant.cohortQuestionBank) await ensureCohortBank(tenant);
+  // 고객 질문지도 경쟁사보다 먼저 — 경쟁사는 고객의 전용 이름 없는 질문을 넘겨받는다(같은 시험지 — pipeline.ts alignCohortExam).
+  // 병렬로 재면 고객 질문지가 아직 없어 그 몫이 빠지고, 다음 측정에서 경쟁사 질문지 판이 한 번 더 오른다. 만들지 못하면 본 브랜드
+  // 측정(selfTask)이 같은 오류로 멈추므로 여기서는 알리기만 한다.
+  if (!tenant.cohortOnly && tenant.cohortQuestionBank && cohortTargets.length > 0) {
+    await ensureQuestionBank(tenant, store).catch((err: unknown) =>
+      console.error(`[measureAndBake] ${tenant.tenantId} 질문지를 경쟁사보다 먼저 만들지 못했습니다: ${err instanceof Error ? err.message : err}`),
+    );
+  }
   if (runId) updateRunRecord(runId, { competitors: cohortTargets.length });
 
   // 함께 재다 실패한 경쟁사 — 회차 기록에 남긴다(화면이 「경쟁사 2곳은 측정 실패 — 순위는 나머지로 매겼습니다」라고 알린다).
