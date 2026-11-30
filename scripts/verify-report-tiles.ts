@@ -6,7 +6,7 @@
  */
 import { aggregateWeeklyMetrics } from '../server/aggregate'
 import type { QuestionSpec } from '../src/prompts/types'
-import { citationDetail, mentionDetail, pct1, reportTileCounts, roundedPoints } from '../src/lib/reportTiles'
+import { citationDetail, citationsReady, mentionDetail, pct1, reportTileCounts, roundedPoints } from '../src/lib/reportTiles'
 import type { QuestionRepeatAnalysis } from '../src/lib/types'
 
 const checks: [string, boolean][] = []
@@ -78,6 +78,12 @@ const o2o = roundedPoints([{ key: 'mention', points: 0.95 }, { key: 'rank', poin
 ok('점수 몫 — 0.95 · 20.87 · 3.18 → 합 25', sumOf(o2o) === 25)
 const zero = roundedPoints([{ key: 'mention', points: 0 }, { key: 'rank', points: null }, { key: 'owned', points: 0 }], 0)
 ok('점수 몫 — 0점이면 모두 0', sumOf(zero) === 0 && zero.get('owned') === 0)
+
+// 인쇄 준비 — 주간 보기는 월 인용 합계를 읽지 않는다(읽을 주 0개). 그걸 기다리면 「보고서 준비 중…」에서 영영 멈춘다(2026-11-30 W49 실측).
+ok('인쇄 준비: 주간 보기(읽을 주 없음)는 인용 합계를 기다리지 않음', citationsReady([], '', 'web4ai|') === true)
+ok('인쇄 준비: 월간 보기는 그 달 합계를 다 읽어야', citationsReady(['2026-W48', '2026-W49'], '', 'web4ai|2026-W48,2026-W49') === false)
+ok('인쇄 준비: 월간 합계를 읽은 뒤', citationsReady(['2026-W48', '2026-W49'], 'web4ai|2026-W48,2026-W49', 'web4ai|2026-W48,2026-W49') === true)
+ok('인쇄 준비: 다른 달 합계는 아직 아님', citationsReady(['2026-W49'], 'web4ai|2026-W44', 'web4ai|2026-W49') === false)
 
 let failed = 0
 for (const [label, pass] of checks) {

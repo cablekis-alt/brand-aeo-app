@@ -69,3 +69,11 @@ export function roundedPoints<K extends string>(parts: readonly { key: K; points
   }
   return out
 }
+
+/**
+ * 인쇄 전에 기다릴 인용 합계를 다 읽었는가 — 월간 보기만 그 달 주차의 인용 합계를 읽는다(정기진단 보고서 citationKey). 주간 보기는
+ * 읽을 주가 없어 기다리지 않는다. 기다리면 읽기가 시작조차 안 되어 「보고서 준비 중…」에서 멈춘다(2026-11-12 ~ 11-30 회귀).
+ */
+export function citationsReady(nowWeeks: readonly string[], loadedKey: string, wantedKey: string): boolean {
+  return nowWeeks.length === 0 || loadedKey === wantedKey
+}

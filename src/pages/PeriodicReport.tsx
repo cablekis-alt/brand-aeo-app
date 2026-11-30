@@ -59,7 +59,7 @@ import { useScorecards } from '../lib/useScorecards'
 import { useWeekSelection } from '../lib/useWeekSelection'
 import { useWeeklyData } from '../lib/useWeeklyData'
 import { buildPeriodicReport, PRIORITY_LABEL, scoreBreakdown, STATUS_LABEL, weightTagText, type ScorePartKey } from '../lib/b9-report'
-import { citationDetail, mentionDetail, pct1, reportTileCounts, roundedPoints } from '../lib/reportTiles'
+import { citationDetail, citationsReady, mentionDetail, pct1, reportTileCounts, roundedPoints } from '../lib/reportTiles'
 import type { EeatAnalysis } from '../prompts/b6-eeat'
 
 const EMPTY_EEAT: EeatAnalysis = {
@@ -752,7 +752,7 @@ export default function PeriodicReport() {
     Boolean(cohortLoaded) &&
     !eeatLoading &&
     siteLoadedFor === (tenant?.tenantId ?? '') &&
-    citations.key === citationKey &&
+    citationsReady(nowWeeks, citations.key, citationKey) &&
     !runHistory.loading &&
     (Boolean(viewing) || (!published.loading && actionStates.key === tenant?.tenantId))
   // 사람 확인이 남은 점검 — 인쇄 전에 한 번 묻는다(점검 상자는 종이에 싣지 않아 PDF만 보면 모른다).
