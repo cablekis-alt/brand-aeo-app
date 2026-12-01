@@ -374,7 +374,8 @@ export default function BrandOnboarding() {
   // 경쟁사도 cohortOnly로 함께 측정 → 코호트 랭킹이 1/N으로 채워진다(기본 켬).
   const [withCohort, setWithCohort] = useState(true)
   // 글 운영용 전용 이름 없는 질문(점수에 셈)을 질문지에 함께 만들지(기본 끔 — 측정 비용이 약 1.7배).
-  const [withUnnamed, setWithUnnamed] = useState(false)
+  // 전용 이름 없는 질문은 기본으로 함께 만든다(2026-12-01 결정 — 새 브랜드는 공통 + 전용 26 + 이름 넣은 질문 = 62문항). 진단만 받는 브랜드는 끈다.
+  const [withUnnamed, setWithUnnamed] = useState(true)
   const [suggestingComp, setSuggestingComp] = useState(false)
   // 오래 걸리는 작업마다 경과 초. 1단계는 실측 90초가 넘어 침묵이 가장 길다.
   const busySec = useElapsed(busy)
@@ -1773,7 +1774,7 @@ export default function BrandOnboarding() {
                 글 운영용 전용 질문 {BRAND_UNNAMED_DEFAULT}개 함께 만들기 — 브랜드 이름 없이 묻는 질문을 {BRAND_UNNAMED_DEFAULT}개 더
                 만들어 점수에 셉니다. 측정마다 AI 호출이 약{' '}
                 {BRAND_UNNAMED_DEFAULT * Math.max(1, engines.length)}회 늘고, 판정도 그만큼 늘어납니다. 이 질문에 맞춰 글을 쓸
-                브랜드에만 켜세요. 경쟁사는 공통 질문만 받습니다.
+                브랜드에 맞습니다. 진단만 받는 브랜드는 꺼도 됩니다. 비교 그룹 경쟁사도 같은 질문을 받아 같은 시험지로 순위를 매깁니다.
               </span>
             </label>
           )}
