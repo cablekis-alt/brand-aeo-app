@@ -522,12 +522,24 @@ try {
   for (const b of design.brands) {
     const bankDir = appData ? path.join(appData, 'data', b.tenantId, 'question-bank') : '';
     const versions = bankDir && existsSync(bankDir) ? readdirSync(bankDir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : [];
-    const version = newestBankVersion(versions);
-    if (!version) {
+    if (!newestBankVersion(versions)) {
       notes.push(`실제 질문지 ${b.tenantId}: ${bankDir || '(앱 데이터 경로 없음)'}에 없어 건너뜀`);
       continue;
     }
     const read = (v: string) => JSON.parse(readFileSync(path.join(bankDir, `${v}.json`), 'utf8')) as { version: string; questions: BankQuestion[] };
+    // 배정 설계가 가리키는 판으로 검사한다 — 설계의 의미 묶음 질문이 모두 든 가장 새 판. 그 뒤 질문을 바꿔 번호를 새로 매긴 판(2026-12-01
+    // 스테이,머뭄 v7 · 군산각 v8)은 옛 설계와 맞지 않는 게 맞다.
+    const clusterIds = b.clusters.flatMap((c) => c.ids);
+    const byNewest = [...versions].sort((x, y) => Number(y.replace(/\D/g, '')) - Number(x.replace(/\D/g, '')));
+    const version = byNewest.find((v) => {
+      const ids = new Set(read(v).questions.map((q) => q.questionId));
+      return clusterIds.every((id) => ids.has(id));
+    });
+    if (!version) {
+      notes.push(`실제 질문지 ${b.tenantId}: 배정 설계의 질문이 모두 든 판이 없어(질문지가 바뀜) 건너뜀`);
+      continue;
+    }
+    if (version !== byNewest[0]) notes.push(`실제 질문지 ${b.tenantId}: 가장 새 판 ${byNewest[0]}은 질문을 바꾼 판이라 배정 설계가 가리키는 ${version}으로 검사`);
     const bank = read(version);
     const excluded = b.ineligible.map((e) => e.id);
     const { pool } = writerPool(bank.questions, excluded);
