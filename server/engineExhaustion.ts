@@ -7,7 +7,19 @@
  *
  * 분당 한도는 같은 429 · RESOURCE_EXHAUSTED로 오지만 잠시 뒤 풀리므로 여기에 넣지 않는다(재시도한다).
  */
-export type ExhaustionKind = 'spend-cap' | 'credits' | 'daily' | 'auth';
+export type ExhaustionKind = 'spend-cap' | 'credits' | 'daily' | 'search-daily' | 'auth';
+
+/**
+ * 엔진을 아는 자리에서 다시 가린다 — Gemini는 검색 그라운딩(측정이 쓰는 방식)의 하루 한도를 넘겨도 분당 · 지표 이름 없이
+ * 「You exceeded your current quota」만 보낸다(2026-12-01 실측: 유료 3등급 하루 1,500회 · 1.99K 사용). 문구가 OpenAI 크레딧
+ * 소진과 같아 classifyEngineError는 'credits'로 읽는데, 충전으로는 풀리지 않는다. Gemini의 진짜 선불 크레딧 소진은
+ * 「prepayment credits are depleted」로 따로 온다.
+ */
+export function classifyEngineErrorFor(engine: string, message: string): ExhaustionKind | null {
+  const kind = classifyEngineError(message);
+  if (engine === 'gemini' && kind === 'credits' && !/prepayment credits|credits are depleted/i.test(message)) return 'search-daily';
+  return kind;
+}
 
 /**
  * 오류 문구로 가린다. 모르는 오류 · 일시적인 오류(분당 한도 · 시간 초과 · 5xx)는 null.
@@ -42,6 +54,7 @@ const KIND_LABEL: Record<ExhaustionKind, string> = {
   'spend-cap': '지출 한도 초과',
   credits: '크레딧 소진',
   daily: '일일 한도 초과',
+  'search-daily': '검색 하루 한도 초과',
   auth: 'API 키 오류',
 };
 
@@ -60,6 +73,9 @@ export function exhaustionHint(engine: string, kind: ExhaustionKind): string {
   }
   if (kind === 'credits') return `${name} 결제 화면에서 크레딧을 충전한 뒤 다시 재세요`;
   if (kind === 'daily') return `내일 다시 재거나 ${name} 요금제를 올리세요`;
+  if (kind === 'search-daily') {
+    return '측정에 쓰는 Gemini 검색(그라운딩)의 하루 요청 한도를 다 썼습니다(유료 3등급 하루 1,500회) — 한국 시간 오후 5시(미국 태평양 자정) 이후 다시 재거나, Google AI Studio 「비율 제한」 화면에서 검색 그라운딩 한도를 늘리세요. 충전으로는 풀리지 않습니다';
+  }
   return `${name} API 키를 확인하세요(앱 설정 .env)`;
 }
 
@@ -78,7 +94,7 @@ export class EngineOutage {
   /** 실패한 호출을 알린다. 다시 시도해도 풀리지 않는 오류라 이번에 엔진을 끊었으면 true. */
   note(engine: string, err: unknown): boolean {
     if (this.down.has(engine)) return false;
-    const kind = classifyEngineError(err instanceof Error ? err.message : String(err));
+    const kind = classifyEngineErrorFor(engine, err instanceof Error ? err.message : String(err));
     if (!kind) return false;
     this.down.set(engine, kind);
     return true;

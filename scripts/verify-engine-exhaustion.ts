@@ -44,6 +44,18 @@ try {
   ok('Gemini 분당 한도는 일시적', ex.classifyEngineError('429 You exceeded your current quota. Quota exceeded for metric: generate_content_free_tier_requests, limit: 15 per minute') === null)
   ok('Gemini 일일 한도', ex.classifyEngineError('429 RESOURCE_EXHAUSTED Quota exceeded for quota metric GenerateRequestsPerDayPerProjectPerModel') === 'daily')
   ok('키 오류(401)', ex.classifyEngineError('401 Incorrect API key provided') === 'auth')
+  // 2026-12-01 실측 문구 — Gemini 검색 그라운딩 하루 한도. 엔진을 알면 「검색 하루 한도」, OpenAI의 같은 문구는 그대로 크레딧.
+  const GEMINI_SEARCH_DAILY =
+    '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits.","status":"RESOURCE_EXHAUSTED"}}'
+  ok('Gemini 검색 하루 한도 — 엔진을 알면 search-daily', ex.classifyEngineErrorFor('gemini', GEMINI_SEARCH_DAILY) === 'search-daily')
+  ok('같은 문구라도 OpenAI면 크레딧', ex.classifyEngineErrorFor('openai', '429 You exceeded your current quota, please check your plan and billing details.') === 'credits')
+  ok('Gemini 선불 크레딧 소진은 크레딧', ex.classifyEngineErrorFor('gemini', '429 Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing.') === 'credits')
+  ok('Gemini 검색 하루 한도 — 화면 이름 · 할 일', ex.exhaustionLabel('gemini', 'search-daily') === 'Gemini 검색 하루 한도 초과' && ex.exhaustionHint('gemini', 'search-daily').includes('오후 5시') && ex.exhaustionHint('gemini', 'search-daily').includes('충전으로는 풀리지'))
+  {
+    const outage = new ex.EngineOutage()
+    outage.note('gemini', new Error(GEMINI_SEARCH_DAILY))
+    ok('측정 실패 문구가 「Gemini 검색 하루 한도 초과」', outage.explain().startsWith('Gemini 검색 하루 한도 초과 — ') && outage.labels()[0] === 'Gemini 검색 하루 한도 초과')
+  }
   ok('키 오류(Gemini JSON 403)', ex.classifyEngineError('{"error":{"code":403,"message":"Method doesn\'t allow unregistered callers.","status":"PERMISSION_DENIED"}}') === 'auth')
   ok('토큰 수 403이 든 분당 한도는 키 오류가 아니다', ex.classifyEngineError('429 Rate limit reached for gpt-6-luna in organization org-x on tokens per min (TPM): Limit 30000, Used 29800, Requested 403. Please try again in 806ms.') === null)
   ok('Used 401이 든 분당 요청 한도도 일시적', ex.classifyEngineError('429 Rate limit reached for gpt-6-luna on requests per min (RPM): Limit 500, Used 401, Requested 1.') === null)
