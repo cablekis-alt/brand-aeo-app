@@ -321,8 +321,9 @@ app.get('/api/tenants/removed', async (_req, res) => {
     // 설정 본문(overlay)은 내보내지 않는다 — 목록에는 이름 · 업종 · 지역 · 뺀 날만 보인다.
     // 같은 ID가 다시 생긴 것(다시 등록 · 경쟁사로 다시 잼 · 멈춘 삭제)은 되살릴 것이 없어 보이지 않는다(되살리기를 누르면 목록에서도 뺀다).
     const live = new Set((await loadRuntimeTenants()).map((t) => t.tenantId));
+    // 고객과 함께 지운 경쟁사(removedWith)는 따로 보이지 않는다 — 그 고객을 되살리면 함께 돌아온다.
     res.json((await readRemovedTenants())
-      .filter((r) => !live.has(r.tenantId))
+      .filter((r) => !live.has(r.tenantId) && !r.removedWith)
       .map((r) => ({ tenantId: r.tenantId, brandName: r.brandName, industry: r.industry, region: r.region, removedAt: r.removedAt })));
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -360,8 +361,9 @@ app.delete('/api/tenants', async (req, res) => {
     // 로컬/패키징(Electron) — 되살리기 백업을 남긴 뒤 툼스톤으로 즉시 삭제(GitHub Actions 불필요, tenantRemovedStore.ts
     // deleteTenantOnThisPc). v0.4.49 시작 때 한 번 하는 군산각 전국형 지우기(brandUnify.ts)도 같은 함수를 쓴다.
     try {
-      const { removedFromOverlay } = await deleteTenantOnThisPc(tenantId, store);
-      res.json({ ok: true, tenantId, removedFromOverlay, stillBaked: false, dispatched: false, locallyDeleted: true });
+      // 고객이면 그 고객만 재던 경쟁사도 함께 지운다(다른 고객도 재는 경쟁사는 그쪽에 남는다 — 2026-12-02 결정).
+      const { removedFromOverlay, cascaded } = await deleteTenantOnThisPc(tenantId, store, { cascade: true });
+      res.json({ ok: true, tenantId, removedFromOverlay, stillBaked: false, dispatched: false, locallyDeleted: true, cascaded });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }

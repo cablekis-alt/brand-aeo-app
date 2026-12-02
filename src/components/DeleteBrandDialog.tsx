@@ -112,6 +112,17 @@ export default function DeleteBrandDialog({
           보낸 보고서의 순위와 달라질 수 있습니다.
         </p>
       )}
+      {p?.competitors && p.competitors.remove.length > 0 && (
+        <p>
+          이 브랜드만 쓰던 경쟁사 {p.competitors.remove.length}곳도 함께 지웁니다: {p.competitors.remove.map((c) => c.brandName).join(', ')}. 이
+          브랜드를 되살리면 함께 돌아옵니다.
+        </p>
+      )}
+      {p?.competitors && p.competitors.keep.length > 0 && (
+        <p>
+          다른 브랜드도 쓰는 경쟁사는 남깁니다: {p.competitors.keep.map((c) => `${c.brandName}(${c.usedBy.join(', ')})`).join(', ')}.
+        </p>
+      )}
       {p && p.competitorOf.length > 0 && (
         <p>
           {p.competitorOf.map((c) => c.brandName).join(', ')}의 경쟁사 목록에 들어 있어,{' '}

@@ -367,6 +367,8 @@ export interface TenantDeletePreview {
   baked: boolean
   cohorts: { industry: string; region: string; weeks: number; firstWeekOf: string; lastWeekOf: string }[]
   competitorOf: { tenantId: string; brandName: string }[]
+  /** 함께 지울 경쟁사 · 다른 브랜드가 써서 남길 경쟁사(옛 서버에는 없다). */
+  competitors?: { remove: { tenantId: string; brandName: string }[]; keep: { tenantId: string; brandName: string; usedBy: string[] }[] }
   measuring: boolean
 }
 

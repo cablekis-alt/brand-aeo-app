@@ -29,6 +29,49 @@ export interface RemovedTenant {
   overlay: TenantConfig | null;
   /** 지우기 직전 브랜드의 모습(목록에 보이던 설정) — 되살릴 때 같은 홈페이지 · 비교 그룹 검사에 쓴다(옛 백업에는 없다). */
   snapshot?: TenantConfig;
+  /** 고객 브랜드를 지울 때 함께 지운 경쟁사면 그 고객 id — 「지운 브랜드」 목록에 따로 보이지 않고, 고객을 되살리면 함께 돌아온다. */
+  removedWith?: string;
+  /** 이 고객과 함께 지운 경쟁사 id. */
+  cascaded?: string[];
+}
+
+/** 고객 브랜드를 지울 때 경쟁사를 어떻게 하나 — 그 고객만 재던 곳은 함께 지우고, 다른 고객도 재는 곳은 그 고객 쪽에 남긴다. */
+export interface CompetitorCascade {
+  remove: { tenantId: string; brandName: string }[];
+  keep: { tenantId: string; brandName: string; usedBy: string[] }[];
+}
+
+/** 고객이 재는(또는 칸이 나면 잴) 경쟁사 브랜드 id — 측정 계획(cohortPlan.ts)의 measured 줄과 대기 줄을 한 줄씩 다시 계획해 찾는다. */
+function targetIds(customer: TenantConfig, runtime: TenantConfig[]): string[] {
+  if (customer.autoCohort === false) return [];
+  const out: string[] = [];
+  for (const e of planCohortTargets(customer, runtime).entries) {
+    const line = customer.competitors[e.index];
+    const resolved = e.status === 'waiting' && line ? planCohortTargets({ ...customer, competitors: [line] }, runtime).entries[0] : e;
+    const id = resolved?.targetTenantId;
+    if (id && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/**
+ * 고객 브랜드를 지울 때 함께 지울 경쟁사와 남길 경쟁사(2026-12-02 사용자 결정). 경쟁사 측정 브랜드(cohortOnly)만 지운다 — 다른 고객 브랜드를
+ * 경쟁사로 재던 줄(예: 삼성서울병원)은 그 브랜드를 지우지 않는다. 다른 고객도 재는 경쟁사는 그 고객의 경쟁사로 남긴다.
+ */
+export function competitorCascade(tenant: TenantConfig, runtime: TenantConfig[]): CompetitorCascade {
+  const out: CompetitorCascade = { remove: [], keep: [] };
+  if (tenant.cohortOnly) return out;
+  const others = runtime.filter((t) => !t.cohortOnly && t.tenantId !== tenant.tenantId);
+  const usedBy = new Map<string, string[]>();
+  for (const o of others) for (const id of targetIds(o, runtime)) usedBy.set(id, [...(usedBy.get(id) ?? []), o.brandName]);
+  for (const id of targetIds(tenant, runtime)) {
+    const t = runtime.find((x) => x.tenantId === id);
+    if (!t?.cohortOnly) continue;
+    const users = usedBy.get(id);
+    if (users?.length) out.keep.push({ tenantId: id, brandName: t.brandName, usedBy: [...new Set(users)] });
+    else out.remove.push({ tenantId: id, brandName: t.brandName });
+  }
+  return out;
 }
 
 const FILE = stateFilePath('tenants.removed.json');
@@ -80,11 +123,19 @@ export function addRemovedTenant(entry: RemovedTenant): Promise<void> {
  *    지운다(다시 잴 길이 없어 남겨 두면 늘 보인다). 측정 기록(data/<id>/)은 지우지 않는다 — 「되살리기」로 돌아온다.
  * 중간에 멈추면 브랜드가 아직 목록에 있을 때 남긴 백업을 거두고 던진다(설정이 이미 빠졌으면 되살리기용으로 둔다).
  */
-export async function deleteTenantOnThisPc(tenantId: string, store: ResultStore): Promise<{ removedFromOverlay: boolean; ranksUpdated: number }> {
+export async function deleteTenantOnThisPc(
+  tenantId: string,
+  store: ResultStore,
+  /** cascade: 고객이면 그 고객만 재던 경쟁사도 함께 지운다(화면의 「삭제」). removedWith: 함께 지우는 경쟁사의 고객 id. */
+  opts: { cascade?: boolean; removedWith?: string } = {},
+): Promise<{ removedFromOverlay: boolean; ranksUpdated: number; cascaded: { tenantId: string; brandName: string }[] }> {
   const findTenant = async () => (await loadRuntimeTenants()).find((t) => t.tenantId === tenantId);
   let before: TenantConfig | undefined;
+  let cascade: CompetitorCascade = { remove: [], keep: [] };
   try {
-    before = await findTenant();
+    const runtime = await loadRuntimeTenants();
+    before = runtime.find((t) => t.tenantId === tenantId);
+    if (before && opts.cascade) cascade = competitorCascade(before, runtime);
     if (before) {
       const overlayEntry = (await readOverlay()).find((t) => t.tenantId === tenantId) ?? null;
       await addRemovedTenant({
@@ -95,6 +146,8 @@ export async function deleteTenantOnThisPc(tenantId: string, store: ResultStore)
         removedAt: new Date().toISOString(),
         overlay: overlayEntry,
         snapshot: before,
+        ...(opts.removedWith ? { removedWith: opts.removedWith } : {}),
+        ...(cascade.remove.length ? { cascaded: cascade.remove.map((c) => c.tenantId) } : {}),
       });
     }
   } catch (err) {
@@ -106,7 +159,17 @@ export async function deleteTenantOnThisPc(tenantId: string, store: ResultStore)
     // 베이크 여부와 관계없이 툼스톤으로 즉시 삭제 — 앱에서 등록한 브랜드도 측정 데이터가 남으므로 툼스톤이 없으면 코호트 순위에 계속 낀다.
     const { ranksUpdated } = await deleteTenantLocally(tenantId, store);
     clearMeasureFailures(tenantId);
-    return { removedFromOverlay: removed, ranksUpdated };
+    // 그 고객만 재던 경쟁사도 지운다 — 하나가 실패해도 고객 삭제는 끝난 것이라 나머지를 이어 지우고 남긴다(되살리기로 함께 돌아온다).
+    const cascaded: { tenantId: string; brandName: string }[] = [];
+    for (const c of cascade.remove) {
+      try {
+        await deleteTenantOnThisPc(c.tenantId, store, { removedWith: tenantId });
+        cascaded.push(c);
+      } catch (err) {
+        console.error(`[tenants] ${tenantId}와 함께 지울 경쟁사 ${c.tenantId}를 지우지 못했습니다:`, err);
+      }
+    }
+    return { removedFromOverlay: removed, ranksUpdated, cascaded };
   } catch (err) {
     if (before) {
       await findTenant()
@@ -125,6 +188,8 @@ export interface TenantDeletePreview {
   baked: boolean;
   cohorts: { industry: string; region: string; weeks: number; firstWeekOf: string; lastWeekOf: string }[];
   competitorOf: { tenantId: string; brandName: string }[];
+  /** 고객 브랜드면 함께 지울 경쟁사 · 다른 고객이 써서 남길 경쟁사. */
+  competitors: CompetitorCascade;
   measuring: boolean;
 }
 
@@ -154,6 +219,7 @@ export async function describeTenantDelete(tenantId: string, store: ResultStore)
     baked: await isBakedTenant(tenantId),
     cohorts: [...byCohort.values()],
     competitorOf,
+    competitors: competitorCascade(tenant, runtime),
     measuring: measureInFlight(),
   };
 }
@@ -189,6 +255,14 @@ export async function restoreRemovedTenant(tenantId: string, store: ResultStore)
   await removeDeletedTenant(tenantId);
   await reconcileTenantCohorts(tenantId, store);
   await dropRemovedTenant(tenantId);
+  // 함께 지운 경쟁사도 되살린다 — 이미 다시 있거나(다른 고객이 다시 잼) 되살릴 수 없으면 건너뛴다(고객은 이미 돌아왔다).
+  for (const c of (await readRemovedTenants()).filter((r) => r.removedWith === tenantId)) {
+    try {
+      await restoreRemovedTenant(c.tenantId, store);
+    } catch (err) {
+      console.error(`[tenants] ${tenantId}와 함께 지운 경쟁사 ${c.tenantId}를 되살리지 못했습니다:`, err);
+    }
+  }
   return entry;
 }
 
