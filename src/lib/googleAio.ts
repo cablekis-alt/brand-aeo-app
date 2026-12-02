@@ -1251,6 +1251,8 @@ export interface AioRunSummary {
   postSource: AioPostSourceRatio
   /** 경쟁사별 언급된 개요 수(많은 순). 경쟁사 목록이 없거나 판정된 개요가 없으면 null. */
   competitors: { name: string; count: number }[] | null
+  /** 경쟁사 비교 표 — 등록된 경쟁사 모두(0건 포함)의 언급된 개요 수 · 비율(분모는 판정된 개요, 우리 언급률과 같은 분모). 많은 순. 경쟁사 목록이 없거나 판정된 개요가 없으면 null. */
+  rivals: (AioRatio & { name: string })[] | null
 }
 
 /** 회차 하나의 셈. 출처 지표는 출처 목록을 받은 있음만, 언급은 판정된 있음만 분모로 쓴다. */
@@ -1292,13 +1294,13 @@ export function summarizeAioRun(run: AioRun, ctx: AioReadContext): AioRunSummary
   const names = uniq(ctx.competitors.map((c) => c.trim()).filter(Boolean))
   // 판정이 돌려준 이름은 띄어쓰기 · 대소문자가 다를 수 있다(「LG U+」 · 「lgu+」) — 그 둘만 접고 견준다.
   const fold = (s: string) => s.replace(/\s+/g, '').toLowerCase()
-  const competitors =
+  const rivals =
     names.length === 0 || judged.length === 0
       ? null
       : names
-          .map((name) => ({ name, count: judged.filter((i) => (i.competitorMentions ?? []).some((c) => fold(c.name) === fold(name) && c.count > 0)).length }))
-          .filter((c) => c.count > 0)
-          .sort((a, b) => b.count - a.count)
+          .map((name) => ({ name, ...ratio(judged.filter((i) => (i.competitorMentions ?? []).some((c) => fold(c.name) === fold(name) && c.count > 0)).length, judged.length) }))
+          .sort((a, b) => b.k - a.k)
+  const competitors = rivals === null ? null : rivals.filter((r) => r.k > 0).map((r) => ({ name: r.name, count: r.k }))
 
   return {
     runId: run.runId,
@@ -1323,6 +1325,7 @@ export function summarizeAioRun(run: AioRun, ctx: AioReadContext): AioRunSummary
     ownSource,
     postSource,
     competitors,
+    rivals,
   }
 }
 

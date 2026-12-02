@@ -8,7 +8,7 @@
  * B. 실행기(server/googleAio.ts, 같은 프로세스 · 임시 APP_DATA_DIR) — 네이버 회차는 질문당 검색 1회 · 후속 없음 · 판정 · 문항 query 칸 ·
  *    못 읽음 다시 검색 10%. 이 PC 설정은 면마다 다른 파일이고, 회차 폴더도 면마다 다르다(다른 면 형식 파일은 「읽지 못한 회차」).
  * C. 몫 · 연결(server/serpApi.ts) — 기능 'naver' · 몫 10%(월 1,000회면 100회).
- * D. 화면 연결 — 경로 /naver-aib · 메뉴 「네이버 AI 브리핑(시범)」 · 서버 길 /api/naver-aib(Host · Origin 검사 목록 포함).
+ * D. 화면 연결 — 경로 /naver-aib · 메뉴 「네이버 AI 브리핑」(12-02 정식 — 시범 글자 없음) · 서버 길 /api/naver-aib(Host · Origin 검사 목록 포함).
  *
  * 실행:
  *   npx tsx scripts/verify-naver-aib.ts
@@ -263,7 +263,7 @@ const search: AioSearchFn = async (params) => {
 
 // ══ C. 몫 · 연결 ═════════════════════════════════════════════════════════════════
 
-ok('C 기능 — naver가 SerpAPI 기능 목록 · 이름에 있다', serp.SERP_FEATURES.includes('naver') && serp.FEATURE_LABEL.naver === '네이버 AI 브리핑 시범')
+ok('C 기능 — naver가 SerpAPI 기능 목록 · 이름에 있다', serp.SERP_FEATURES.includes('naver') && serp.FEATURE_LABEL.naver === '네이버 AI 브리핑')
 ok('C 몫 — 월 1,000회면 바닥 300 · 네이버 150 · AI 개요 400 · 색인 100 · 여유 50(합 100%)', same(serp.serpQuota(1000), { floor: 300, index: 100, aio: 400, naver: 150, slack: 50 }) && Object.values(serp.SERPAPI_BUDGET_PCT).reduce((a, b) => a + b, 0) === 100)
 
 // ══ D. 화면 연결(정적) ════════════════════════════════════════════════════════════
@@ -271,7 +271,7 @@ ok('C 몫 — 월 1,000회면 바닥 300 · 네이버 150 · AI 개요 400 · �
 const root = path.resolve(import.meta.dirname, '..')
 const read = (p: string) => readFileSync(path.join(root, p), 'utf8')
 ok('D 경로 — /naver-aib가 같은 화면을 네이버 면으로 연다', /path="naver-aib" element=\{<GoogleAio surface="naver" \/>\}/.test(read('src/App.tsx')))
-ok('D 메뉴 — 「네이버 AI 브리핑(시범)」 · /naver-aib · 고객 브랜드만', /label: '네이버 AI 브리핑\(시범\)', to: '\/naver-aib', icon: 'aio', customerOnly: true/.test(read('src/lib/menu.ts')))
+ok('D 메뉴 — 「네이버 AI 브리핑」(시범 글자 없음) · /naver-aib · 고객 브랜드만', /label: '네이버 AI 브리핑', to: '\/naver-aib', icon: 'aio', customerOnly: true/.test(read('src/lib/menu.ts')) && !/AI 개요\(시범\)|AI 브리핑\(시범\)/.test(read('src/lib/menu.ts')))
 {
   const idx = read('server/index.ts')
   ok('D 서버 — 면마다 같은 라우트(/api/google-aio · /api/naver-aib) · Host · Origin 검사 목록에 /api/naver-aib', /for \(const sf of \[GOOGLE_SURFACE, NAVER_SURFACE\]\)/.test(idx) && idx.includes("'/api/google-aio', '/api/naver-aib'"))

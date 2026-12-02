@@ -1009,7 +1009,7 @@ export async function saveIndexAutoSettings(patch: Partial<IndexAutoSettings>): 
   return body.settings
 }
 
-// ── 구글 AI 개요 시범(server/googleAio.ts) — 서버 타입과 같은 모양이다. Express 전용이라 웹은 404(상태 GET이 null). ──────────────
+// ── 구글 AI 개요 · 네이버 AI 브리핑(server/googleAio.ts) — 서버 타입과 같은 모양이다. Express 전용이라 웹은 404(상태 GET이 null). ──────────────
 
 /** 판정 엔진 — 키가 없으면 ready false · problem에 까닭(시작하지 않는다). */
 export interface GoogleAioJudge {
@@ -1047,6 +1047,11 @@ export interface GoogleAioStatus {
   settingsError: string | null
   pilot: boolean
   pilotMessage: string | null
+  /** 측정 대상 목록에 있는가 · 넣을 수 있는가 · 못 넣는 까닭 · 목록의 브랜드 수. 옛 서버는 칸이 없다. */
+  target?: boolean
+  eligible?: boolean
+  eligibleMessage?: string | null
+  targets?: number
   location: string | null
   signature: string | null
   /** 이 PC에 SerpAPI 키가 있는가 · 연결 주소 설정이 틀렸으면 그 까닭. */
@@ -1127,7 +1132,7 @@ export interface GoogleAioRunDetail {
 }
 
 /**
- * 구글 AI 개요 시범 요청 실패 — status는 서버 HTTP 상태(닿지 못했으면 0), code는 409의 까닭(plan-changed · busy · busy-elsewhere · limit ·
+ * 구글 AI 개요 · 네이버 AI 브리핑 요청 실패 — status는 서버 HTTP 상태(닿지 못했으면 0), code는 409의 까닭(plan-changed · busy · busy-elsewhere · limit ·
  * pilot-off · not-pilot · measuring · judge · resume · not-running). 화면은 글자 대신 code로 할 일을 고른다.
  */
 export class GoogleAioRequestError extends Error {
@@ -1161,13 +1166,13 @@ const aioPath = (tenantId: string, rest = '', api: string = 'google-aio') => `/a
 const aioName = (api: string) => (api === 'naver-aib' ? '네이버 AI 브리핑' : '구글 AI 개요')
 
 /**
- * 시범 상태 · 회차 · 지표(검색 · 계정 읽기 없음 — 진행을 2초마다 묻는 데 쓴다). **null은 이 환경에 기능이 없다(웹 — 404)**. opts.view는 도는
+ * 상태 · 회차 · 지표(검색 · 계정 읽기 없음 — 진행을 2초마다 묻는 데 쓴다). **null은 이 환경에 기능이 없다(웹 — 404)**. opts.view는 도는
  * 동안에도 회차 · 지표를 한 번 읽는다(화면을 새로 열었는데 앞서 받은 결과가 없을 때만 — 2초마다 쓰지 않는다).
  */
 export async function loadGoogleAio(tenantId: string, opts: { view?: boolean } = {}, api: string = 'google-aio'): Promise<GoogleAioStatus | null> {
-  const { status, body } = await googleAioRequest<GoogleAioStatus>(aioPath(tenantId, opts.view ? '?view=1' : '', api), undefined, `${aioName(api)} 시범 상태를 읽지 못했습니다`)
+  const { status, body } = await googleAioRequest<GoogleAioStatus>(aioPath(tenantId, opts.view ? '?view=1' : '', api), undefined, `${aioName(api)} 상태를 읽지 못했습니다`)
   if (status === 404) return null
-  if (!body || typeof body.enabled !== 'boolean' || typeof body.configured !== 'boolean' || !body.judge) throw new GoogleAioRequestError(`${aioName(api)} 시범 상태를 읽지 못했습니다(응답 모양).`, status)
+  if (!body || typeof body.enabled !== 'boolean' || typeof body.configured !== 'boolean' || !body.judge) throw new GoogleAioRequestError(`${aioName(api)} 상태를 읽지 못했습니다(응답 모양).`, status)
   return body
 }
 
@@ -1205,7 +1210,29 @@ export async function rejudgeGoogleAio(tenantId: string, runId: string, scope: '
   return body
 }
 
-/** 이 PC 켜기 · 끄기 — 본문은 { enabled }만. */
+/** 측정 대상에 넣기 · 빼기(검색 0) — 이 PC 설정 파일의 목록만 고친다. */
+export async function saveAioTarget(tenantId: string, include: boolean, api: string = 'google-aio'): Promise<{ target: boolean; targets: number }> {
+  const { status, body } = await googleAioRequest<{ target: boolean; targets: number }>(aioPath(tenantId, '/target', api), jsonInit('PUT', { include }), '측정 대상을 저장하지 못했습니다')
+  if (status === 404 || typeof body?.target !== 'boolean') throw new GoogleAioRequestError(body?.error || `측정 대상을 저장하지 못했습니다 (HTTP ${status})`, status)
+  return body
+}
+
+/** 사용량 — 이번 결제 주기 몫 · 이 브랜드 한 회차 최대 검색 · 측정 대상 수. */
+export interface GoogleAioUsage {
+  quota: GoogleAioQuota | null
+  blocked: string | null
+  perRun: number | null
+  targets: number
+  enabled: boolean
+}
+/** 사용량(계정 읽기만 — 검색 0). null은 이 환경에 기능이 없다(웹 · 옛 서버 — 404). */
+export async function loadAioUsage(tenantId: string, api: string = 'google-aio'): Promise<GoogleAioUsage | null> {
+  const { status, body } = await googleAioRequest<GoogleAioUsage>(aioPath(tenantId, '/usage', api), undefined, '사용량을 읽지 못했습니다')
+  if (status === 404 || !body || typeof body.targets !== 'number') return null
+  return body
+}
+
+/** 이 PC를 측정 담당으로 · 빼기 — 본문은 { enabled }만. */
 export async function saveGoogleAioSettings(enabled: boolean, api: string = 'google-aio'): Promise<{ enabled: boolean }> {
   const { status, body } = await googleAioRequest<{ settings: { enabled: boolean } }>(`/api/${api}/settings`, jsonInit('PUT', { enabled }), '이 PC 설정을 저장하지 못했습니다')
   if (status === 404 || typeof body?.settings?.enabled !== 'boolean') throw new GoogleAioRequestError(body?.error || `이 PC 설정을 저장하지 못했습니다 (HTTP ${status})`, status)

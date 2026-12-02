@@ -10,6 +10,7 @@ import {
   SiteBreakdownSection,
   TrustChecksBox,
 } from '../components/ReportReviewSections'
+import ReportSearchAi from '../components/ReportSearchAi'
 import ScoreTrendChart from '../components/ScoreTrendChart'
 import WeekPicker from '../components/WeekPicker'
 import { useTenant } from '../context/useTenant'
@@ -1395,6 +1396,8 @@ export default function PeriodicReport() {
               )}
             </section>
           )}
+
+          {tenant && <ReportSearchAi tenantId={tenant.tenantId} brandName={tenant.brandName} />}
 
           <section>
             <h3>개선제안 ({report.recommendations.length})</h3>

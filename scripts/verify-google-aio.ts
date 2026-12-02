@@ -624,8 +624,17 @@ const R1 = mkRun({
     { ...BRAND, competitors: ['경쟁가짜펜션', '안나온가짜'] },
   )
   ok('경쟁사 — 판정이 띄어 쓴 이름도 같은 경쟁사로 센다 · 안 나온 경쟁사는 목록에 없다(잰 0)', same(folded.competitors, [{ name: '경쟁가짜펜션', count: 1 }]), folded.competitors)
+  ok(
+    '경쟁사 비교 표 — 등록 경쟁사 모두(0건 포함) · 분모는 판정된 개요(우리 언급률과 같음) · 많은 순',
+    same(folded.rivals, [
+      { name: '경쟁가짜펜션', k: 1, n: 1, rate: 1 },
+      { name: '안나온가짜', k: 0, n: 1, rate: 0 },
+    ]) && folded.mention.n === 1,
+    folded.rivals,
+  )
   const noneJudged = summarizeAioRun(mkRun({ items: [item('c1-001', 'shown', { ...judged(null), text: 'x' }), item('c1-002', 'absent')] }), BRAND)
   ok('경쟁사 — 판정된 개요가 없으면 null(확인 불가)', noneJudged.competitors === null && noneJudged.mention.rate === null && noneJudged.judgeUnknown === 1, noneJudged)
+  ok('경쟁사 비교 표 — 목록이 없거나 판정된 개요가 없으면 null', noComp.rivals === null && noneJudged.rivals === null)
 
   // 출처 목록 없이 온 개요만 — 출처 분모에 넣지 않는다(「출처 0」으로 세지 않음). 2026-11-10 나라 단위 질문이 이 모양이었다.
   const k2Item = aioItemOf({ questionId: 'c1-001', query: '가짜 한옥 숙소 고르기' }, readAioFollowUp(k2Follow), { fetchedAt: '2026-11-10T01:05:00.000Z', searches: 2 })
@@ -1856,6 +1865,7 @@ writeJson(path.join(dirB, 'tenants.overlay.json'), [
   tenantB('vaio-a', '뷰성형외과', { aliases: ['뷰성형'], ownedDomains: ['fake-view.example'], competitors: [{ name: '강남성형A', aliases: [], domains: [] }] }),
   tenantB('vaio-n', '가상전국', { region: '전국', marketScope: 'national' }),
   tenantB('vaio-x', '가상시범아님'),
+  tenantB('vaio-en', '가상영어', { questionLanguage: 'en', region: '전북 군산 (영어 질문)' }),
   tenantB('vaio-nobank', '가상질문지없음'),
   tenantB('vaio-comp', '가상경쟁', { cohortOnly: true }),
 ])
@@ -2092,9 +2102,46 @@ try {
   ok('B 설정 — 이 PC에서 켜기(파일의 시범 브랜드 목록은 그대로)', put.status === 200 && settingsFile.enabled === true && same(settingsFile.tenants, ['vaio-a', 'vaio-n', 'vaio-nobank']), [put.body, settingsFile])
   const pX = await plan('vaio-x')
   const sX = await status('vaio-x')
-  ok('B 시범 아님 — 계획 409 not-pilot · 상태는 「이 브랜드는 시범 대상이 아니에요」', pX.status === 409 && pX.body.code === 'not-pilot' && sX.body.pilot === false && /시범 대상이 아니에요/.test(sX.body.pilotMessage ?? ''), [pX.body, sX.body.pilotMessage])
+  ok(
+    'B 측정 대상 아님 — 계획 409 not-pilot · 상태는 「아직 측정 대상이 아니에요」 · 넣을 수 있음(eligible) · 목록에 없음(target false) · 목록 3곳',
+    pX.status === 409 && pX.body.code === 'not-pilot' && sX.body.pilot === false && /측정 대상이 아니에요/.test(sX.body.pilotMessage ?? '') && sX.body.eligible === true && sX.body.target === false && sX.body.targets === 3,
+    [pX.body, sX.body.pilotMessage, sX.body.eligible, sX.body.target, sX.body.targets],
+  )
+  // ── B2-1. 측정 대상 넣기 · 빼기(검색 0) — 파일의 tenants만 고친다(켜짐 · 위치는 그대로). ──
+  const badTarget = [await call('PUT', '/api/google-aio/vaio-x/target', { include: 'yes' }), await call('PUT', '/api/google-aio/vaio-x/target', { include: true, extra: 1 }), await call('PUT', '/api/google-aio/vaio-x/target', {})]
+  ok('B 대상 — include(참 · 거짓) 하나만 받는다(그 밖은 400)', badTarget.every((r) => r.status === 400), badTarget.map((r) => r.status))
+  const tComp = await call('PUT', '/api/google-aio/vaio-comp/target', { include: true })
+  ok('B 대상 — 경쟁사는 넣을 수 없다(404 tenant not found)', tComp.status === 404, tComp.body)
+  const tIn = await call('PUT', '/api/google-aio/vaio-x/target', { include: true })
+  const afterIn = JSON.parse(readFileSync(SETTINGS_B, 'utf8')) as { enabled?: boolean; tenants?: string[] }
+  const sXin = await status('vaio-x')
+  ok(
+    'B 대상 넣기 — 목록 끝에 더함 · 켜짐 그대로 · 상태 pilot true · 계획 409 아님(not-pilot 사라짐)',
+    tIn.status === 200 && tIn.body.target === true && tIn.body.targets === 4 && same(afterIn.tenants, ['vaio-a', 'vaio-n', 'vaio-nobank', 'vaio-x']) && afterIn.enabled === true && sXin.body.pilot === true && sXin.body.target === true,
+    [tIn.body, afterIn, sXin.body.pilot],
+  )
+  const tIn2 = await call('PUT', '/api/google-aio/vaio-x/target', { include: true })
+  ok('B 대상 넣기 두 번 — 겹쳐 넣지 않는다', tIn2.status === 200 && (JSON.parse(readFileSync(SETTINGS_B, 'utf8')) as { tenants: string[] }).tenants.length === 4, tIn2.body)
+  const tOut = await call('PUT', '/api/google-aio/vaio-x/target', { include: false })
+  const afterOut = JSON.parse(readFileSync(SETTINGS_B, 'utf8')) as { enabled?: boolean; tenants?: string[] }
+  ok('B 대상 빼기 — 목록에서 뺌 · 켜짐 그대로 · 다른 브랜드 순서 그대로', tOut.status === 200 && tOut.body.target === false && same(afterOut.tenants, ['vaio-a', 'vaio-n', 'vaio-nobank']) && afterOut.enabled === true, [tOut.body, afterOut])
+  const tEn = await call('PUT', '/api/google-aio/vaio-en/target', { include: true })
+  const sEn = await status('vaio-en')
+  ok(
+    'B 대상 — 영어 질문 브랜드는 넣지 않는다(400 · 까닭) · 상태 eligible false · 까닭',
+    tEn.status === 400 && /영어 질문/.test(tEn.body.error ?? '') && sEn.body.eligible === false && /영어 질문/.test(sEn.body.eligibleMessage ?? '') && !(JSON.parse(readFileSync(SETTINGS_B, 'utf8')) as { tenants: string[] }).tenants.includes('vaio-en'),
+    [tEn.status, tEn.body, sEn.body.eligibleMessage],
+  )
   const sN = await status('vaio-n')
   ok('B 위치 — 전국형은 위치 없이(gl=kr만)', sN.body.location === null && /loc=없음/.test(sN.body.signature ?? ''), sN.body.signature)
+  const useA = await call('GET', '/api/google-aio/vaio-a/usage')
+  ok(
+    'B 사용량 — 이번 결제 주기 몫(계정 · 장부 값) · 이 브랜드 한 회차 최대 검색 · 측정 대상 수 · 이 PC 켜짐',
+    useA.status === 200 && typeof useA.body.quota?.cap === 'number' && typeof useA.body.quota?.left === 'number' && typeof useA.body.perRun === 'number' && useA.body.perRun > 0 && useA.body.targets === 3 && useA.body.enabled === true,
+    useA.body,
+  )
+  const useNb = await call('GET', '/api/google-aio/vaio-nobank/usage')
+  ok('B 사용량 — 질문지가 없으면 한 회차 최대 검색 null(0 아님)', useNb.status === 200 && useNb.body.perRun === null, useNb.body)
   const pNb = await plan('vaio-nobank')
   ok(
     'B 질문지 없음 — 「측정을 한 번 한 뒤 재세요」(계획 id 없음) · 동봉 질문지를 이 PC로 복사하지 않는다',
@@ -2192,8 +2239,8 @@ try {
   writeFileSync(dataB('vaio-n', 'published-posts.json'), '{"version":1,"posts":[')
   const light = await status('vaio-n')
   ok(
-    'B 도는 중 — 다른 브랜드 계획 409 busy · 색인 자동 확인 계획 409(「구글 AI 개요 시범」이 도는 중) · 그 회차 다시 판정 409 busy',
-    rN.status === 202 && busyA.status === 409 && busyA.body.code === 'busy' && busyIdx.status === 409 && /구글 AI 개요 시범/.test(busyIdx.body.error ?? '') && busyRj.status === 409 && busyRj.body.code === 'busy',
+    'B 도는 중 — 다른 브랜드 계획 409 busy · 색인 자동 확인 계획 409(「구글 AI 개요」가 도는 중) · 그 회차 다시 판정 409 busy',
+    rN.status === 202 && busyA.status === 409 && busyA.body.code === 'busy' && busyIdx.status === 409 && /구글 AI 개요/.test(busyIdx.body.error ?? '') && busyRj.status === 409 && busyRj.body.code === 'busy',
     [rN.body, busyA.body, busyIdx.body, busyRj.body],
   )
   ok('B 도는 중 — 상태 GET은 원장을 읽지 않는다(원장이 깨져도 200 · 진행만)', light.status === 200 && light.body.running?.runId === rN.body.runId && light.body.view === null, light.body)

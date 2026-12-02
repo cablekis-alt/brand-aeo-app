@@ -4,12 +4,14 @@ import { useTenant } from '../context/useTenant'
 import {
   GoogleAioRequestError,
   cancelGoogleAio,
+  loadAioUsage,
   loadGoogleAio,
   loadGoogleAioRun,
   loadPricing,
   planGoogleAio,
   rejudgeGoogleAio,
   runGoogleAio,
+  saveAioTarget,
   saveGoogleAioSettings,
   type EnginePricing,
   type GoogleAioDetailItem,
@@ -17,6 +19,7 @@ import {
   type GoogleAioQuota,
   type GoogleAioRunDetail,
   type GoogleAioStatus,
+  type GoogleAioUsage,
 } from '../lib/api'
 import type { ConditionDiff } from '../lib/comparability'
 import { formatMoney } from '../lib/engineCost'
@@ -48,7 +51,7 @@ import {
 import { kstStamp } from '../lib/runTrend'
 
 /**
- * 구글 AI 개요(시범) — 점수에 세는 이름 없는 질문을 질문 그대로 구글에 검색해(SerpAPI), AI 개요가 떴는지 · 그 안에 이 브랜드가 나오는지 ·
+ * 구글 AI 개요 — 점수에 세는 이름 없는 질문을 질문 그대로 구글에 검색해(SerpAPI), AI 개요가 떴는지 · 그 안에 이 브랜드가 나오는지 ·
  * 어떤 출처를 댔는지 따로 잰다. 점수 · 정기진단 보고서 · 전주 비교에는 넣지 않는다. 서버: server/googleAio.ts, 규칙: src/lib/googleAio.ts.
  *
  * 돈이 드는 때를 사람이 정한다: 이 PC 스위치(기본 꺼짐 — 「이 PC에서 켜기」 확인창이 같은 계정을 나눠 쓴다고 알린다)가 켜져 있고 시범 브랜드일 때,
@@ -84,9 +87,9 @@ const searchUrl = (sf: AioSurface, query: string) =>
 const POLL_MS = 2000
 const NO_KEY =
   '이 PC에 SerpAPI 키가 없어요 — 최신 설치본에는 키가 들어 있어요. 따로 쓰려면 %APPDATA%\\brand-aeo-app\\.env에 SERPAPI_API_KEY=… 한 줄을 넣고 앱을 다시 켜 주세요.'
-const OFF_TEXT = '이 PC에서는 구글 AI 개요 시범 측정을 켜지 않았어요. 키가 모든 설치본에 들어 있어, 다른 PC가 실수로 검색을 쓰지 않게 PC마다 따로 켭니다.'
+const OFF_TEXT = '이 PC는 구글 AI 개요 측정 담당이 아니에요. 키가 모든 설치본에 들어 있어, 같은 계정을 여러 PC가 나눠 쓰지 않게 측정은 담당 PC 한 곳에서만 합니다.'
 const MEASURING_NOTE = '브랜드 측정이 도는 중이라 지금은 재지 않아요 — 측정이 끝난 뒤 「다시 읽기」를 누르고 재 주세요(판정 엔진을 함께 써요).'
-const ELSEWHERE_NOTE = '다른 앱 창에서 구글 AI 개요 시범이 도는 중이에요 — 끝나면 여기에도 보여요(멈추려면 그 창에서 「중단」을 눌러 주세요).'
+const ELSEWHERE_NOTE = '다른 앱 창에서 구글 AI 개요 측정이 도는 중이에요 — 끝나면 여기에도 보여요(멈추려면 그 창에서 「중단」을 눌러 주세요).'
 const INTERRUPTED = '앱이 꺼져 멈춘 회차예요 — 받은 검색만 남았어요.'
 const PLAN_RENEWED = '계획이 바뀌었어요 — 다시 눌러 주세요(계획을 새로 받아요).'
 const STATE_LABEL: Record<AioRunState, string> = { running: '도는 중', done: '끝남', partial: '멈춤', cancelled: '중단', interrupted: '끊김' }
@@ -564,7 +567,70 @@ function RunList({ view, pricing, openRun, onToggle, onRejudge }: RunListProps) 
   )
 }
 
-function Results({ view, unreadableRuns, pricing, openRun, onToggle, onRejudge, detail }: RunListProps & { unreadableRuns: number; detail: { data: GoogleAioRunDetail | null; loading: boolean; error: string | null } | null }) {
+/** 경쟁사 비교 — 같은 회차 판정된 개요에서 우리 · 경쟁사가 언급된 개요 수와 비율(분모 같음). 0건 경쟁사도 보인다. */
+function RivalTable({ summary, brandName }: { summary: AioRunSummary; brandName: string }) {
+  const say = useSay()
+  const rows = [{ name: brandName, ...summary.mention, own: true }, ...(summary.rivals ?? []).map((r) => ({ ...r, own: false }))].sort((a, b) => b.k - a.k || Number(b.own) - Number(a.own))
+  return (
+    <section className="gaio-section" aria-labelledby="gaio-c-head">
+      <h2 id="gaio-c-head">경쟁사와 견주기</h2>
+      <p className="gaio-fine">{say(`같은 회차에서 판정된 AI 개요 ${summary.judged}개 가운데 이름이 나온 개요 수예요 — 분모가 같아 바로 견줄 수 있어요.`)}</p>
+      <div className="gaio-table-wrap">
+        <table className="gaio-rivals">
+          <thead>
+            <tr>
+              <th scope="col">브랜드</th>
+              <th scope="col">언급된 개요</th>
+              <th scope="col">비율</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={`${r.own ? 'own' : 'rival'}-${r.name}`} className={r.own ? 'own' : undefined}>
+                <th scope="row">
+                  {r.name}
+                  {r.own ? ' (우리)' : ''}
+                </th>
+                <td>{r.rate === null ? '확인 불가' : `${r.k}/${r.n}`}</td>
+                <td>{pctText(r)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+/** 사용량 한 줄 — 이번 결제 주기 몫 · 이 브랜드 한 회차 최대 검색 · 측정 대상을 한 번씩 잴 때 어림. 남은 몫이 모자라면 경고. */
+function UsageLine({ usage }: { usage: { data: GoogleAioUsage | null; error: string | null } | null }) {
+  const sf = useSurface()
+  if (!usage) return null
+  if (usage.error) return <p className="gaio-fine">사용량을 읽지 못했어요 — {usage.error}</p>
+  const u = usage.data
+  if (!u) return null
+  if (!u.quota) return u.blocked ? <p className="gaio-fine">사용량: {u.blocked}</p> : null
+  const q = u.quota
+  const runs = u.perRun ? Math.floor(q.left / u.perRun) : null
+  const all = u.perRun ? u.perRun * u.targets : null
+  return (
+    <>
+      <p className="gaio-usage">
+        사용량{q.planName ? `(${q.planName})` : ''}: 이번 결제 주기({aioDayText(q.planRenewalDate ?? q.cycle)} 갱신까지) {sf.label} 몫 {n(q.sent)}/{n(q.cap)}회 씀 · 남은 {n(q.left)}회
+        {u.perRun ? ` · 이 브랜드 한 회차 최대 ${n(u.perRun)}회(남은 몫으로 약 ${n(runs ?? 0)}회차)` : ''}
+        {u.targets > 0 ? ` · 측정 대상 ${u.targets}곳` : ''}
+      </p>
+      {u.perRun !== null && q.left < u.perRun && (
+        <p className="gaio-warn">남은 몫({n(q.left)}회)이 이 브랜드 한 회차({n(u.perRun)}회)보다 적어 이번 결제 주기에는 잴 수 없어요 — {aioDayText(q.planRenewalDate ?? q.cycle)}에 다시 채워져요.</p>
+      )}
+      {all !== null && u.targets > 1 && q.left >= (u.perRun ?? 0) && all > q.left && (
+        <p className="gaio-warn">측정 대상 {u.targets}곳을 한 번씩 재면 최대 약 {n(all)}회로 남은 몫({n(q.left)}회)보다 많아요 — 몇 곳은 다음 결제 주기로 미뤄 주세요.</p>
+      )}
+    </>
+  )
+}
+
+function Results({ view, unreadableRuns, pricing, openRun, onToggle, onRejudge, detail, brandName }: RunListProps & { brandName: string; unreadableRuns: number; detail: { data: GoogleAioRunDetail | null; loading: boolean; error: string | null } | null }) {
   const say = useSay()
   const s = view.summary
   const prev = view.previous
@@ -588,14 +654,16 @@ function Results({ view, unreadableRuns, pricing, openRun, onToggle, onRejudge, 
             {s.noSourceList > 0 && <li>{say(`출처 없는 개요 ${s.noSourceList} — 출처 목록 없이 온 개요는 출처 지표 분모에서 뺐어요.`)}</li>}
             {s.sourceOnly > 0 && <li>{say(`출처로만 보임 ${s.sourceOnly} — 본문엔 이름이 없고 출처 제목 · 이름에만 나온 개요예요.`)}</li>}
             {s.variantSource > 0 && <li>{say(`올린 글 주소 뒤에 ?…만 다른 주소가 출처인 개요 ${s.variantSource} — 올린 글 출처로 세지 않고 따로 보여요.`)}</li>}
-            <li>
-              함께 나온 경쟁사:{' '}
-              {s.competitors === null
-                ? say('확인 불가(경쟁사 목록이 없거나 판정된 개요가 없어요)')
-                : s.competitors.length === 0
-                  ? say('판정된 개요에는 없었어요')
-                  : s.competitors.map((c) => `${c.name} ${c.count}`).join(' · ')}
-            </li>
+            {!s.rivals && (
+              <li>
+                함께 나온 경쟁사:{' '}
+                {s.competitors === null
+                  ? say('확인 불가(경쟁사 목록이 없거나 판정된 개요가 없어요)')
+                  : s.competitors.length === 0
+                    ? say('판정된 개요에는 없었어요')
+                    : s.competitors.map((c) => `${c.name} ${c.count}`).join(' · ')}
+              </li>
+            )}
             {prev && (
               <li>
                 직전 같은 조건 회차와(두 회차 모두 잰 질문 {prev.common}개): {say('AI 개요')} 노출 {pctText(prev.exposure[0])} → {pctText(prev.exposure[1])} · 언급(두 회차 모두 판정된{' '}
@@ -603,6 +671,7 @@ function Results({ view, unreadableRuns, pricing, openRun, onToggle, onRejudge, 
               </li>
             )}
           </ul>
+          {s.rivals && <RivalTable summary={s} brandName={brandName} />}
         </>
       ) : (
         <p className="muted">요약할 회차가 아직 없어요 — 끝난 회차나 질문의 90% 이상을 잰 회차만 요약해요.</p>
@@ -649,6 +718,9 @@ function GoogleAioScreen({ tenantId, brandName }: { tenantId: string; brandName:
   const [starting, setStarting] = useState(false)
   const [enableAsk, setEnableAsk] = useState(false)
   const [savingSwitch, setSavingSwitch] = useState(false)
+  const [savingTarget, setSavingTarget] = useState(false)
+  // 사용량(이번 결제 주기 몫 · 한 회차 최대 검색) — null은 읽는 중 · 기능 없음(웹 · 옛 서버).
+  const [usage, setUsage] = useState<{ data: GoogleAioUsage | null; error: string | null } | null>(null)
   const [rejudgeAsk, setRejudgeAsk] = useState<{ runId: string; startedAt: string; max: number } | null>(null)
   const [rejudgeStarting, setRejudgeStarting] = useState(false)
   const [openRun, setOpenRun] = useState<string | null>(null)
@@ -699,6 +771,24 @@ function GoogleAioScreen({ tenantId, brandName }: { tenantId: string; brandName:
 
   const st = res?.status ?? null
   const live = Boolean(st && (st.running || st.rejudging || st.runningElsewhere))
+
+  // 사용량 — 처음 · 다시 읽기 · 회차가 끝난 뒤 · 담당 · 대상이 바뀐 뒤 한 번(계정 읽기만, 검색 0). 도는 동안은 묻지 않는다.
+  const usageKey = st ? `${st.enabled}|${st.target}|${st.lastRunAt}` : null
+  useEffect(() => {
+    if (live || usageKey === null) return
+    let alive = true
+    loadAioUsage(tenantId, api).then(
+      (data) => {
+        if (alive) setUsage({ data, error: null })
+      },
+      (err: unknown) => {
+        if (alive) setUsage({ data: null, error: message(err) })
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [live, usageKey, tenantId, api, reloadKey])
 
   // 도는 동안 화면을 새로 열면(메뉴를 옮겼다 돌아옴 · 다른 창이 도는 중) 앞서 받은 결과가 없다 — 회차 · 지표를 한 번만 읽어 둔다(2초 폴링은 가볍게).
   useEffect(() => {
@@ -874,7 +964,7 @@ function GoogleAioScreen({ tenantId, brandName }: { tenantId: string; brandName:
         async () => {
           setEnableAsk(false)
           focusNext.current = enabled ? 'gaio-now' : 'gaio-enable'
-          setNote({ text: enabled ? '이 PC에서 켰어요 — 「지금 재기」를 누르면 먼저 검색 수와 남은 몫을 보여 드려요(검색 0회).' : '이 PC에서 껐어요.', alert: false })
+          setNote({ text: enabled ? '이 PC를 측정 담당으로 했어요 — 「지금 재기」를 누르면 먼저 검색 수와 남은 몫을 보여 드려요(검색 0회).' : '이 PC를 측정 담당에서 뺐어요.', alert: false })
           await refresh()
         },
         (err: unknown) => {
@@ -883,6 +973,21 @@ function GoogleAioScreen({ tenantId, brandName }: { tenantId: string; brandName:
         },
       )
       .finally(() => setSavingSwitch(false))
+  }
+
+  const saveTarget = (include: boolean) => {
+    if (savingTarget) return
+    setSavingTarget(true)
+    saveAioTarget(tenantId, include, api)
+      .then(
+        async () => {
+          focusNext.current = include ? (st?.enabled ? 'gaio-now' : 'gaio-enable') : 'gaio-target'
+          setNote({ text: include ? '측정 대상에 넣었어요 — 검색은 하지 않았어요.' : '측정 대상에서 뺐어요 — 지난 회차는 그대로 남아요.', alert: false })
+          await refresh()
+        },
+        (err: unknown) => setNote({ text: `측정 대상을 저장하지 못했어요 — ${message(err)}`, alert: true }),
+      )
+      .finally(() => setSavingTarget(false))
   }
 
   const toggleRun = (runId: string) => {
@@ -906,7 +1011,7 @@ function GoogleAioScreen({ tenantId, brandName }: { tenantId: string; brandName:
       <header className="page-head">
         <div className="page-title">
           <p className="page-eyebrow">{brandName}</p>
-          <h1>{sf.label}(시범)</h1>
+          <h1>{sf.label}</h1>
         </div>
         <div className="page-actions">
           <button type="button" className="btn" onClick={reload}>
@@ -916,20 +1021,20 @@ function GoogleAioScreen({ tenantId, brandName }: { tenantId: string; brandName:
       </header>
       <p className="page-lead">
         {say(
-          '구글 검색의 AI 개요에 이 브랜드가 나오는지 따로 재는 시범 측정입니다. 점수에 세는 이름 없는 질문을 질문 그대로 구글에 검색해, AI 개요가 떴는지 · 그 안에 이 브랜드가 나오는지 · 어떤 출처를 댔는지 봅니다. 점수 · 정기진단 보고서 · 전주 비교에는 넣지 않습니다. 검색 한 번마다 SerpAPI 사용량이 들어, 「지금 재기」를 누르고 확인해야만 잽니다.',
+          '구글 검색의 AI 개요에 이 브랜드가 나오는지 따로 재는 측정입니다. 점수에 세는 이름 없는 질문을 질문 그대로 구글에 검색해, AI 개요가 떴는지 · 그 안에 이 브랜드가 나오는지 · 어떤 출처를 댔는지 봅니다. 점수 · 정기진단 보고서 · 전주 비교에는 넣지 않습니다. 검색 한 번마다 SerpAPI 사용량이 들어, 「지금 재기」를 누르고 확인해야만 잽니다.',
         )}
       </p>
 
       {res === null && <p className="muted">불러오는 중…</p>}
       {res?.error && (
         <p className="error" role="alert">
-          {sf.label} 시범 상태를 읽지 못했어요 — {res.error}{' '}
+          {sf.label} 상태를 읽지 못했어요 — {res.error}{' '}
           <button type="button" className="ghost" onClick={reload}>
             다시 시도
           </button>
         </p>
       )}
-      {res && !res.error && st === null && <p className="muted">{sf.label} 시범은 데스크톱 앱에서 볼 수 있습니다(웹에는 이 기능이 없습니다).</p>}
+      {res && !res.error && st === null && <p className="muted">{sf.label}는 데스크톱 앱에서 볼 수 있습니다(웹에는 이 기능이 없습니다).</p>}
 
       {st && (
         <section className="gaio-control" aria-label="이 PC · 지금 재기">
@@ -938,10 +1043,13 @@ function GoogleAioScreen({ tenantId, brandName }: { tenantId: string; brandName:
             planning={planning}
             onEnable={() => setEnableAsk(true)}
             onDisable={() => saveSwitch(false)}
+            onTarget={saveTarget}
             onPlan={askPlan}
             onCancel={cancelRun}
             savingSwitch={savingSwitch}
+            savingTarget={savingTarget}
           />
+          {!live && st.configured && !st.configError && <UsageLine usage={usage} />}
           {note &&
             (note.alert ? (
               <div id="gaio-note" className="error gaio-note-box" role="alert" tabIndex={-1}>
@@ -975,6 +1083,7 @@ function GoogleAioScreen({ tenantId, brandName }: { tenantId: string; brandName:
 
       {st && view && (
         <Results
+          brandName={brandName}
           view={view}
           unreadableRuns={kept?.unreadableRuns ?? 0}
           pricing={pricing}
@@ -996,9 +1105,9 @@ function GoogleAioScreen({ tenantId, brandName }: { tenantId: string; brandName:
       )}
 
       {enableAsk && (
-        <ConfirmDialog title="이 PC에서 시범 측정을 켤까요?" confirmLabel="이 PC에서 켜기" busy={savingSwitch} onConfirm={() => saveSwitch(true)} onCancel={() => setEnableAsk(false)}>
+        <ConfirmDialog title="이 PC를 측정 담당으로 할까요?" confirmLabel="이 PC를 측정 담당으로" busy={savingSwitch} onConfirm={() => saveSwitch(true)} onCancel={() => setEnableAsk(false)}>
           <p>검색마다 SerpAPI 사용량이 들어요. 같은 계정을 다른 PC · 다른 프로젝트(구글 색인 자동 확인 등)와 나눠 써요 — 계정에 남은 검색이 바닥 아래로 내려가지 않게 앱이 멈춰요.</p>
-          <p>켜도 저절로 재지 않아요 — 「지금 재기」를 누르고 확인창에서 한 번 더 확인해야 검색해요. 이 화면에서 언제든 끌 수 있어요.</p>
+          <p>측정은 담당 PC 한 곳에서만 해 주세요 — 다른 PC는 담당으로 하지 않아요. 담당이어도 저절로 재지 않아요 — 「지금 재기」를 누르고 확인창에서 한 번 더 확인해야 검색해요. 이 화면에서 언제든 뺄 수 있어요.</p>
         </ConfirmDialog>
       )}
       {plan && <RunConfirm plan={plan} busy={starting} onConfirm={confirmRun} onCancel={() => setPlan(null)} />}
@@ -1024,16 +1133,20 @@ function Control({
   st,
   planning,
   savingSwitch,
+  savingTarget,
   onEnable,
   onDisable,
+  onTarget,
   onPlan,
   onCancel,
 }: {
   st: GoogleAioStatus
   planning: boolean
   savingSwitch: boolean
+  savingTarget: boolean
   onEnable: () => void
   onDisable: () => void
+  onTarget: (include: boolean) => void
   onPlan: (resume: string | null) => void
   onCancel: (runId: string) => void
 }) {
@@ -1077,21 +1190,30 @@ function Control({
     )
   }
   if (!st.pilot) {
-    return (
-      <p className="gaio-plain">
-        {st.pilotMessage ?? '이 브랜드는 시범 대상이 아니에요.'} 시범은 정해진 브랜드에서만 재요 — 점수 · 보고서에는 영향이 없어요.
-      </p>
-    )
+    // 넣을 수 있는데 목록에 없으면 넣기 단추(검색 0). 영어 질문 · 검색 위치 없음은 까닭만. 옛 서버(칸 없음)는 까닭만.
+    if (st.eligible === true && st.target === false) {
+      return (
+        <>
+          <p className="gaio-plain">이 브랜드는 아직 측정 대상이 아니에요. 넣으면 「지금 재기」로 잴 수 있어요 — 넣기만으로는 검색하지 않아요. 점수에는 넣지 않고 정기진단 보고서에 참고로 보여요.</p>
+          <div className="gaio-actions">
+            <button id="gaio-target" type="button" className="btn" aria-disabled={savingTarget || undefined} onClick={() => !savingTarget && onTarget(true)}>
+              측정 대상에 넣기
+            </button>
+          </div>
+        </>
+      )
+    }
+    return <p className="gaio-plain">{st.eligibleMessage ?? st.pilotMessage ?? '이 브랜드는 측정 대상이 아니에요.'}</p>
   }
   if (!st.configured) return <p className="gaio-plain">{NO_KEY}</p>
-  if (st.configError) return <p className="error">{sf.label} 시범: {st.configError}</p>
+  if (st.configError) return <p className="error">{sf.label}: {st.configError}</p>
   if (!st.enabled) {
     return (
       <>
         <p className="gaio-plain">{say(OFF_TEXT)}</p>
         <div className="gaio-actions">
           <button id="gaio-enable" type="button" className="btn" aria-disabled={savingSwitch || undefined} onClick={() => !savingSwitch && onEnable()}>
-            이 PC에서 켜기
+            이 PC를 측정 담당으로
           </button>
         </div>
       </>
@@ -1102,9 +1224,12 @@ function Control({
   return (
     <>
       <p className="gaio-state">
-        이 PC: 켜짐 · 판정 엔진 {st.judge.label} · 검색 위치 {locationText(sf, st.location)} · 질문: 점수에 세는 이름 없는 질문{' '}
+        이 PC: 측정 담당 · 판정 엔진 {st.judge.label} · 검색 위치 {locationText(sf, st.location)} · 질문: 점수에 세는 이름 없는 질문{' '}
         <button type="button" className="ghost" aria-disabled={savingSwitch || undefined} onClick={() => !savingSwitch && onDisable()}>
-          이 PC에서 끄기
+          측정 담당에서 빼기
+        </button>{' '}
+        <button type="button" className="ghost" aria-disabled={savingTarget || undefined} onClick={() => !savingTarget && onTarget(false)}>
+          이 브랜드를 측정 대상에서 빼기
         </button>
       </p>
       {blocked && <p className="gaio-blocked">{blocked}</p>}

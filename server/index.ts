@@ -190,6 +190,8 @@ import {
   planGoogleAio,
   rejudgeGoogleAio,
   saveGoogleAioSettings,
+  saveAioTarget,
+  googleAioUsage,
   startGoogleAio,
 } from './googleAio.js';
 import { readPublishStatus } from './publishStatus.js';
@@ -2953,6 +2955,29 @@ for (const sf of [GOOGLE_SURFACE, NAVER_SURFACE]) {
     if (!requireJson(req, res)) return;
     try {
       res.json(await saveGoogleAioSettings(req.body, sf));
+    } catch (err) {
+      sendGoogleAioError(res, err);
+    }
+  });
+
+  // 측정 대상에 넣기 · 빼기(본문 { include }) — 이 PC 설정 파일의 tenants만 고친다. 검색 0.
+  app.put(`${base}/:tenantId/target`, async (req, res) => {
+    if (!requireJson(req, res)) return;
+    const tenant = await googleAioTenant(req, res);
+    if (!tenant) return;
+    try {
+      res.json(await saveAioTarget(tenant, req.body, sf));
+    } catch (err) {
+      sendGoogleAioError(res, err);
+    }
+  });
+
+  // 사용량 — 이번 결제 주기 몫 · 이 브랜드 한 회차 최대 검색 · 측정 대상 수. 계정 읽기만(검색 0).
+  app.get(`${base}/:tenantId/usage`, async (req, res) => {
+    const tenant = await googleAioTenant(req, res);
+    if (!tenant) return;
+    try {
+      res.json(await googleAioUsage(tenant, sf));
     } catch (err) {
       sendGoogleAioError(res, err);
     }

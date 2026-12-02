@@ -37,7 +37,7 @@ export type SerpFeature = 'index' | 'aio' | 'naver';
  * server/googleAio.ts — 검색 면만 다르다)이 부른다.
  */
 export const SERP_FEATURES: readonly SerpFeature[] = ['index', 'aio', 'naver'];
-export const FEATURE_LABEL: Record<SerpFeature, string> = { index: '색인 자동 확인', aio: '구글 AI 개요 시범', naver: '네이버 AI 브리핑 시범' };
+export const FEATURE_LABEL: Record<SerpFeature, string> = { index: '색인 자동 확인', aio: '구글 AI 개요', naver: '네이버 AI 브리핑' };
 
 export const SERPAPI_DEFAULT_BASE = 'https://serpapi.com';
 /**

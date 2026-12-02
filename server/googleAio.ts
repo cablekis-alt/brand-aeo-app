@@ -170,20 +170,22 @@ export function aioPlanPriceUsd(planName: string | null | undefined): number | n
 /** 다시 검색하는 못 읽음 — 응답은 받았는데 내용이 비었거나 깨진 것. 토큰이 너무 김 · 후속 요청 실패(시간 초과 · HTTP 오류) · 몫에 막힘은 하지 않는다. */
 const RESEARCHABLE: ReadonlySet<AioUnreadableReason> = new Set(['overview-error', 'overview-empty', 'overview-shape', 'follow-up-error', 'follow-up-empty', 'follow-up-shape']);
 
-const settingsBrokenHead = (sf: AioSurface) => `이 PC의 ${sf.label} 시범 설정 파일(${sf.settingsFile})이 깨져 있어 시작하지 않았어요`;
+const settingsBrokenHead = (sf: AioSurface) => `이 PC의 ${sf.label} 설정 파일(${sf.settingsFile})이 깨져 있어 시작하지 않았어요`;
 /** 설정 파일이 깨졌을 때의 글 — 까닭과 고치는 길(파일 위치 · 지우면 꺼짐으로 돌아감). */
 const settingsBroken = (sf: AioSurface, detail: string | null) =>
   `${settingsBrokenHead(sf)}${detail ? ` — ${detail}` : ''}. 파일(${settingsFileOf(sf)})을 바로잡거나 지워 주세요 — 지우면 「꺼짐」(기본)으로 돌아가요.`;
-const PILOT_OFF = '이 PC에서는 구글 AI 개요 시범 측정을 켜지 않았어요 — 「이 PC에서 켜기」를 먼저 눌러 주세요.';
+const PILOT_OFF = '이 PC는 구글 AI 개요 측정 담당이 아니에요 — 「이 PC를 측정 담당으로」를 먼저 눌러 주세요.';
 /** 면 이름이 든 글(구글 면의 글을 바꾼다). */
 const say = (text: string, sf: AioSurface) => forSurface(text, sf);
 const surfaceById = (id: AioSurfaceId): AioSurface => AIO_SURFACES[id];
-const NOT_PILOT = '이 브랜드는 시범 대상이 아니에요.';
+const NOT_PILOT = '이 브랜드는 아직 측정 대상이 아니에요 — 「측정 대상에 넣기」를 눌러 주세요.';
+const EN_BRAND = '영어 질문 브랜드는 잴 수 없어요 — 한국어 검색 기준이에요.';
+const TARGET_MAX = 20;
 const MEASURING = '브랜드 측정이 도는 중이라 시작하지 않았어요 — 측정이 끝난 뒤 다시 눌러 주세요(판정 엔진을 함께 써요).';
 const MEASURE_FIRST = '이 브랜드의 질문지가 이 PC에 없어요 — 측정을 한 번 한 뒤 재세요.';
 const PLAN_CHANGED = '계획이 바뀌었어요 — 계획을 다시 받아 주세요.';
-const BUSY = '이미 구글 AI 개요 시범이 도는 중이에요 — 끝난 뒤 다시 눌러 주세요.';
-const BUSY_ELSEWHERE = '이 PC에서 앱이 한 번 더 켜져 있고, 그쪽에서 SerpAPI 작업(구글 AI 개요 시범 등)이 도는 중이에요 — 끝난 뒤 다시 눌러 주세요.';
+const BUSY = '이미 구글 AI 개요 측정이 도는 중이에요 — 끝난 뒤 다시 눌러 주세요.';
+const BUSY_ELSEWHERE = '이 PC에서 앱이 한 번 더 켜져 있고, 그쪽에서 SerpAPI 작업(구글 AI 개요 측정 등)이 도는 중이에요 — 끝난 뒤 다시 눌러 주세요.';
 const REJUDGE_BUSY = '다시 판정이 이미 도는 중이에요 — 끝난 뒤 다시 눌러 주세요.';
 const RUN_NOT_FOUND = '그 회차를 찾지 못했어요.';
 const ACCOUNT_UNREAD = 'SerpAPI 계정 · 사용 기록을 읽지 못해 시작하지 않았어요.';
@@ -197,7 +199,7 @@ const RESUME_TEXT: Record<AioResumeProblem, string> = {
 };
 const STOP_TEXT = {
   cancelled: '중단했어요 — 받은 검색은 남겼어요.',
-  pilotOff: '이 PC에서 시범 측정을 꺼서 멈췄어요 — 받은 검색은 남겼어요.',
+  pilotOff: '이 PC를 측정 담당에서 빼서 멈췄어요 — 받은 검색은 남겼어요.',
   streak: 'SerpAPI가 3번 잇따라 답하지 않거나 오류를 내 멈췄어요 — 잠시 뒤 「이어 재기」를 눌러 주세요(오늘 안).',
   judge: '판정 엔진이 3번 잇따라 답하지 않아 검색을 멈췄어요 — 받은 개요는 저장했어요. 판정 엔진을 확인한 뒤 「다시 판정」을 눌러 주세요.',
   internal: '앱 오류로 멈췄어요 — 받은 검색은 남겼어요.',
@@ -271,7 +273,7 @@ function readSettings(sf: AioSurface): Promise<AioSettings> {
   return queueTenantWrite(settingsLockOf(sf), async () => (await readSettingsInLock(sf)).settings);
 }
 
-/** 이 PC 켜기 · 끄기 — 본문은 { enabled }만. 파일의 다른 칸(시범 브랜드 · 위치)은 그대로 둔다. */
+/** 이 PC를 측정 담당으로 · 빼기 — 본문은 { enabled }만. 파일의 다른 칸(측정 대상 · 위치)은 그대로 둔다. */
 export async function saveGoogleAioSettings(body: unknown, sf: AioSurface = GOOGLE_SURFACE): Promise<{ settings: { enabled: boolean } }> {
   const input = bodyOf(body, ['enabled']);
   if (typeof input.enabled !== 'boolean') throw new GoogleAioError('enabled는 true · false여야 해요.', 400);
@@ -283,18 +285,53 @@ export async function saveGoogleAioSettings(body: unknown, sf: AioSurface = GOOG
   });
 }
 
-// ── 시범 브랜드 · 질문 · 판정 엔진 ──────────────────────────────────────────────
+/**
+ * 측정 대상에 넣기 · 빼기 — 본문은 { include }만. 이 PC 설정 파일의 tenants만 고친다(켜짐 · 위치는 그대로). 넣을 때는 잴 수 있는 브랜드인지
+ * (영어 질문 · 검색 위치) 보고, 이 브랜드의 회차 · 다시 판정이 도는 중이면 넣지도 빼지도 않는다(409).
+ */
+export async function saveAioTarget(tenant: TenantConfig, body: unknown, sf: AioSurface = GOOGLE_SURFACE): Promise<{ target: boolean; targets: number }> {
+  const input = bodyOf(body, ['include']);
+  if (typeof input.include !== 'boolean') throw new GoogleAioError('include는 true · false여야 해요.', 400);
+  const include = input.include;
+  const id = tenant.tenantId;
+  if ((active && isOf(active, sf, id)) || (starting && starting.surface === sf.id && starting.tenantId === id) || (rejudging && isOf(rejudging, sf, id))) {
+    throw new GoogleAioError(say(BUSY, sf), 409, 'busy');
+  }
+  return queueTenantWrite(settingsLockOf(sf), async () => {
+    const { raw, settings } = await readSettingsInLock(sf);
+    const has = settings.tenants.includes(id);
+    if (include && !has) {
+      const eligible = eligibleOf(tenant, settings, sf);
+      if (!eligible.ok) throw new GoogleAioError(eligible.message, 400);
+      if (settings.tenants.length >= TARGET_MAX) throw new GoogleAioError(`측정 대상은 ${TARGET_MAX}곳까지예요 — 다른 브랜드를 먼저 빼 주세요.`, 400);
+    }
+    const tenants = include ? (has ? settings.tenants : [...settings.tenants, id]) : settings.tenants.filter((t) => t !== id);
+    if (tenants !== settings.tenants) {
+      await writeJsonAtomic(settingsFileOf(sf), { ...(isRecord(raw) ? raw : {}), format: sf.settingsFormat, enabled: settings.enabled, tenants });
+    }
+    return { target: include, targets: tenants.length };
+  });
+}
+
+// ── 측정 대상 · 질문 · 판정 엔진 ──────────────────────────────────────────────
 
 type Pilot = { ok: true; location: string | null; signature: string } | { ok: false; message: string };
 
-/** 시범 대상인가 — 이 PC 설정의 브랜드 · 한국어 질문 · 검색 위치가 정해진 지역. */
-function pilotOf(tenant: TenantConfig, settings: AioSettings, sf: AioSurface): Pilot {
-  if (!settings.tenants.includes(tenant.tenantId)) return { ok: false, message: NOT_PILOT };
-  if (tenant.questionLanguage === 'en') return { ok: false, message: `${NOT_PILOT}(영어 질문 브랜드)` };
+/** 잴 수 있는 브랜드인가 — 한국어 질문 · 검색 위치가 정해진 지역(측정 대상 목록과 따로 — 넣기 단추가 이것을 본다). */
+function eligibleOf(tenant: TenantConfig, settings: AioSettings, sf: AioSurface): Pilot {
+  if (tenant.questionLanguage === 'en') return { ok: false, message: EN_BRAND };
   if (!sf.usesLocation) return { ok: true, location: null, signature: surfaceSignature(null, sf) };
   const loc = aioLocationFor({ tenantId: tenant.tenantId, region: tenant.region, marketScope: tenant.marketScope }, settings.locations);
-  if (!loc.ok) return { ok: false, message: `${NOT_PILOT}(지역 「${loc.region}」의 구글 검색 위치가 정해져 있지 않아요)` };
+  if (!loc.ok) return { ok: false, message: `지역 「${loc.region}」의 구글 검색 위치가 정해져 있지 않아 잴 수 없어요.` };
   return { ok: true, location: loc.location, signature: aioConditionSignature(loc.location) };
+}
+
+/** 측정 대상인가 — 이 PC 설정의 측정 대상 목록에 있고 잴 수 있는 브랜드. */
+function pilotOf(tenant: TenantConfig, settings: AioSettings, sf: AioSurface): Pilot {
+  const eligible = eligibleOf(tenant, settings, sf);
+  if (!eligible.ok) return eligible;
+  if (!settings.tenants.includes(tenant.tenantId)) return { ok: false, message: NOT_PILOT };
+  return eligible;
 }
 
 interface QuestionPick {
@@ -1072,6 +1109,11 @@ export interface GoogleAioStatusView {
   settingsError: string | null;
   pilot: boolean;
   pilotMessage: string | null;
+  /** 이 PC 설정의 측정 대상 목록에 있는가 · 넣을 수 있는가(영어 질문 · 검색 위치) · 넣을 수 없으면 그 까닭 · 목록의 브랜드 수. */
+  target: boolean;
+  eligible: boolean;
+  eligibleMessage: string | null;
+  targets: number;
   location: string | null;
   signature: string | null;
   /** 이 PC에 SerpAPI 키가 있는가 · 연결 주소 설정이 틀렸으면 그 까닭. */
@@ -1122,6 +1164,7 @@ export async function googleAioStatus(tenant: TenantConfig, opts: { view?: boole
     settingsError = errText(err);
   }
   const pilot: Pilot = settings ? pilotOf(tenant, settings, sf) : { ok: false, message: settingsError ?? settingsBrokenHead(sf) };
+  const eligibility = settings ? eligibleOf(tenant, settings, sf) : null;
   const off = serpApiUnavailable();
   const elsewhere = await elsewhereFeature();
   const mine = active && isOf(active, sf, tenant.tenantId) ? active : null;
@@ -1133,6 +1176,10 @@ export async function googleAioStatus(tenant: TenantConfig, opts: { view?: boole
     settingsError,
     pilot: pilot.ok,
     pilotMessage: pilot.ok ? null : pilot.message,
+    target: settings?.tenants.includes(tenant.tenantId) === true,
+    eligible: eligibility?.ok === true,
+    eligibleMessage: eligibility && !eligibility.ok ? eligibility.message : null,
+    targets: settings?.tenants.length ?? 0,
     location: pilot.ok ? pilot.location : null,
     signature: pilot.ok ? pilot.signature : null,
     configured: off?.kind !== 'no-key',
@@ -1160,6 +1207,26 @@ export async function googleAioStatus(tenant: TenantConfig, opts: { view?: boole
     lastRunAt: latestStart(shown),
     resumable: live ? null : resumableOf(shown, pilot, picked?.ok ? picked.pick : null),
   };
+}
+
+/** 사용량 — 이번 결제 주기 이 면 몫 · 계정(60초 안 읽은 값이면 그대로, 계정 읽기는 검색이 아니다) · 이 브랜드 한 회차 최대 검색 · 측정 대상 수. */
+export interface GoogleAioUsageView {
+  quota: GoogleAioQuota | null;
+  blocked: string | null;
+  /** 이 브랜드 한 회차 최대 검색(질문지가 없으면 null). */
+  perRun: number | null;
+  targets: number;
+  enabled: boolean;
+}
+
+export async function googleAioUsage(tenant: TenantConfig, sf: AioSurface = GOOGLE_SURFACE): Promise<GoogleAioUsageView> {
+  const settings = await readSettings(sf);
+  const picked = await pickQuestions(tenant);
+  const perRun = picked.ok ? surfaceMaxSearches(picked.pick.questions.length, sf) : null;
+  const off = serpApiUnavailable();
+  if (off) return { quota: null, blocked: off.message, perRun, targets: settings.tenants.length, enabled: settings.enabled };
+  const { quota, blocked } = quotaOf(await serpApiAccountView(), sf);
+  return { quota, blocked, perRun, targets: settings.tenants.length, enabled: settings.enabled };
 }
 
 export interface GoogleAioDetailItem extends Omit<AioItem, 'rawBlock'> {

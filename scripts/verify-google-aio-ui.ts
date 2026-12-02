@@ -1,5 +1,5 @@
 /**
- * 구글 AI 개요(시범) 화면(src/pages/GoogleAio.tsx · src/lib/api.ts 구글 AI 개요 절)을 확인한다.
+ * 구글 AI 개요 화면(src/pages/GoogleAio.tsx · src/lib/api.ts 구글 AI 개요 절)을 확인한다.
  *
  * 안전 규칙: 서버를 띄우지 않는다. jsdom과 가짜 fetch만 쓰고, 가짜 fetch는 /api/ 밖으로 가는 요청을 막고 기록한다(진짜 SerpAPI · LLM은 물론 어떤
  * 바깥 주소도 부르지 않는다). 브랜드 · 질문 · 주소 · 제목은 모두 가짜다. 회차 · 지표 모양은 규칙 모듈(src/lib/googleAio.ts)로 만든다 — 서버가 주는
@@ -123,6 +123,13 @@ const ledger = [
 const external = [{ id: 'x-000000000011', url: POST_EXT, key: trackingKey(POST_EXT)!, title: '가짜 앱 밖 글', publishedOn: '2026-11-02', publishedOnSource: 'page' as const, trackedAt: '2026-11-02T01:00:00.000Z' }]
 // 작성자 키 자리에 이름이 와도 규칙 모듈이 싣지 않는다(w1~w8 꼴만) — 화면 시험도 그 결과로 그린다.
 const POSTS = aioPostRows(ledger, external, (p) => (p.articleId === 'topic:w2' ? 'w2' : WRITER_NAME))
+const USAGE = {
+  quota: { cycle: '2026-12-08', cap: 2000, sent: 390, left: 1610, allowed: 1000, floor: 1500, accountLeft: 3828, aboveFloor: 2328, hourLeft: 1000, planName: 'Developer Plan', searchesPerMonth: 5000, rateLimitPerHour: 1000, planRenewalDate: '2026-12-08' },
+  blocked: null,
+  perRun: 94,
+  targets: 3,
+  enabled: true,
+}
 const CTX: AioReadContext = { brandName: '가짜스테이', aliases: ['가짜 스테이'], ownedDomains: ['fake-stay-ui.example'], competitors: ['경쟁가짜민박'], posts: POSTS }
 const viewOf = (runs: AioRun[], unreadableRuns = 0): AioView => aioView(runs, CTX, { unreadableRuns })
 const VIEW = viewOf([R_OLD, R_DONE], 1)
@@ -335,6 +342,12 @@ const MEASURING = '브랜드 측정이 도는 중이라 시작하지 않았어�
         st = { ...st, enabled: (a.body as { enabled: boolean }).enabled }
         return { status: 200, body: { settings: { enabled: (a.body as { enabled: boolean }).enabled } } }
       }
+      if (a.path === `${P}/target`) {
+        const include = (a.body as { include: boolean }).include
+        st = { ...st, target: include, pilot: include, pilotMessage: include ? null : '이 브랜드는 아직 측정 대상이 아니에요.' }
+        return { status: 200, body: { target: include, targets: 3 } }
+      }
+      if (a.path === `${P}/usage`) return { status: 200, body: USAGE }
       if (a.path === '/api/engine-pricing') return { status: 200, body: PRICING }
       return { status: 404, body: 'Not Found' }
     }
@@ -343,7 +356,7 @@ const MEASURING = '브랜드 측정이 도는 중이라 시작하지 않았어�
     await mount(() => ({ status: 404, body: 'Not Found' }))
     ok('웹(404) — 「데스크톱 앱에서 볼 수 있습니다」 · 지금 재기 · 켜기 단추 없음', text().includes('데스크톱 앱에서 볼 수 있습니다') && !buttonNamed('지금 재기') && !buttonNamed('켜기') && alerts() === '', text())
     ok('웹(404) — 계획 · 실행 · 설정 요청을 보내지 않는다', asked.every((a) => a.method === 'GET'), asked)
-    ok('화면 머리 — 제목 「구글 AI 개요(시범)」 · 안내(점수 · 정기진단 보고서 · 전주 비교에는 넣지 않음)', (doc.querySelector('h1')?.textContent ?? '') === '구글 AI 개요(시범)' && text().includes('점수 · 정기진단 보고서 · 전주 비교에는 넣지 않습니다'), text())
+    ok('화면 머리 — 제목 「구글 AI 개요」(시범 글자 없음) · 안내(점수 · 정기진단 보고서 · 전주 비교에는 넣지 않음)', (doc.querySelector('h1')?.textContent ?? '') === '구글 AI 개요' && !text().includes('시범') && text().includes('점수 · 정기진단 보고서 · 전주 비교에는 넣지 않습니다'), text())
     await unmount()
 
     // (나) 브랜드 없음 — 404 tenant not found는 웹이 아니라 오류.
@@ -356,7 +369,7 @@ const MEASURING = '브랜드 측정이 도는 중이라 시작하지 않았어�
     await mount(live)
     ok(
       '키 없음 — 「SerpAPI 키가 없어요」 · SERPAPI_API_KEY · 다시 켜기, 지금 재기 · 켜기 단추 없음 · 계획 요청 없음',
-      text().includes('SerpAPI 키가 없어요') && text().includes('SERPAPI_API_KEY') && text().includes('다시 켜') && !buttonNamed('지금 재기') && !buttonNamed('이 PC에서 켜기') && sent('POST', `${P}/plan`).length === 0,
+      text().includes('SerpAPI 키가 없어요') && text().includes('SERPAPI_API_KEY') && text().includes('다시 켜') && !buttonNamed('지금 재기') && !buttonNamed('이 PC를 측정 담당으로') && sent('POST', `${P}/plan`).length === 0,
       text(),
     )
     ok('키 없음 — 지난 결과(요약 타일)는 그대로 보인다', tiles().length >= 4, tiles())
@@ -372,17 +385,29 @@ const MEASURING = '브랜드 측정이 도는 중이라 시작하지 않았어�
     ok('설정 파일 깨짐 — role=alert, 켜기 · 지금 재기 없음', alerts().includes('설정 파일(google-aio-settings.json)이 깨져') && !buttonNamed('켜기') && !buttonNamed('지금 재기'), [alerts(), text()])
     await unmount()
 
-    // (마) 시범 브랜드 아님 — 안내만(켜기 · 지금 재기 없음).
-    st = status({ pilot: false, pilotMessage: '이 브랜드는 시범 대상이 아니에요.', location: null, signature: null, view: null, unreadableRuns: 0, lastRunAt: null })
+    // (마) 넣을 수 없는 브랜드(영어 질문) — 까닭만(넣기 · 담당 · 지금 재기 없음).
+    st = status({ pilot: false, pilotMessage: '영어 질문 브랜드는 잴 수 없어요 — 한국어 검색 기준이에요.', eligible: false, eligibleMessage: '영어 질문 브랜드는 잴 수 없어요 — 한국어 검색 기준이에요.', target: false, location: null, signature: null, view: null, unreadableRuns: 0, lastRunAt: null })
     await mount(live)
-    ok('시범 브랜드 아님 — 「이 브랜드는 시범 대상이 아니에요」 · 켜기 · 지금 재기 없음 · 계획 요청 없음', text().includes('이 브랜드는 시범 대상이 아니에요') && !buttonNamed('켜기') && !buttonNamed('지금 재기') && sent('POST', `${P}/plan`).length === 0, text())
+    ok('넣을 수 없는 브랜드 — 까닭 · 넣기 · 담당 · 지금 재기 없음 · 계획 요청 없음', text().includes('영어 질문 브랜드는 잴 수 없어요') && !buttonNamed('측정 대상에 넣기') && !buttonNamed('측정 담당으로') && !buttonNamed('지금 재기') && sent('POST', `${P}/plan`).length === 0, text())
+    await unmount()
+
+    // (마2) 측정 대상 아님(넣을 수 있음) — 「측정 대상에 넣기」 → PUT { include: true } → 상태를 다시 읽어 지금 재기.
+    st = status({ pilot: false, pilotMessage: '이 브랜드는 아직 측정 대상이 아니에요.', eligible: true, eligibleMessage: null, target: false, view: null, unreadableRuns: 0, lastRunAt: null })
+    await mount(live)
+    ok('측정 대상 아님 — 「측정 대상에 넣기」만(지금 재기 없음) · 검색하지 않는다는 안내', Boolean(buttonNamed('측정 대상에 넣기')) && !buttonNamed('지금 재기') && text().includes('넣기만으로는 검색하지 않아요'), text())
+    await click(buttonNamed('측정 대상에 넣기'))
+    await waitFor(() => Boolean(buttonNamed('지금 재기')))
+    const tput = sent('PUT', `${P}/target`)
+    ok('측정 대상 넣기 — JSON 본문 { include: true } 하나 · 지금 재기가 보인다 · 「측정 대상에서 빼기」', tput.length === 1 && tput[0]?.type === 'application/json' && JSON.stringify(tput[0]?.body) === JSON.stringify({ include: true }) && Boolean(buttonNamed('지금 재기')) && Boolean(buttonNamed('측정 대상에서 빼기')), [tput, text()])
+    ok('측정 대상 넣기 — 계획 · 실행 요청은 없다(검색 0)', sent('POST', `${P}/plan`).length === 0 && sent('POST', `${P}/run`).length === 0)
+    ok('사용량 — 이번 결제 주기 몫 · 이 브랜드 한 회차 최대 · 측정 대상 수', text().includes('몫 390/2,000회 씀') && text().includes('남은 1,610회') && text().includes('한 회차 최대 94회') && text().includes('측정 대상 3곳'), text())
     await unmount()
 
     // (바) 이 PC 꺼짐 → 켜기 확인창(같은 계정을 나눠 씀) → PUT { enabled: true } → 지금 재기.
     st = status({ enabled: false })
     await mount(live)
-    ok('이 PC 꺼짐 — 「이 PC에서는 … 켜지 않았어요」 · 「이 PC에서 켜기」 · 지금 재기 없음', text().includes('켜지 않았어요') && Boolean(buttonNamed('이 PC에서 켜기')) && !buttonNamed('지금 재기'), text())
-    const enableBtn = buttonNamed('이 PC에서 켜기')
+    ok('이 PC 꺼짐 — 「이 PC는 … 측정 담당이 아니에요」 · 「이 PC를 측정 담당으로」 · 지금 재기 없음', text().includes('측정 담당이 아니에요') && Boolean(buttonNamed('이 PC를 측정 담당으로')) && !buttonNamed('지금 재기'), text())
+    const enableBtn = buttonNamed('이 PC를 측정 담당으로')
     enableBtn?.focus()
     await click(enableBtn)
     ok(
@@ -391,9 +416,9 @@ const MEASURING = '브랜드 측정이 도는 중이라 시작하지 않았어�
       dialogText(),
     )
     await key('Escape')
-    ok('켜기 확인창 — Esc로 닫으면 저장하지 않고 포커스는 켜기 단추로', !dialog() && sent('PUT', '/api/google-aio/settings').length === 0 && doc.activeElement === buttonNamed('이 PC에서 켜기'), doc.activeElement?.outerHTML)
-    await click(buttonNamed('이 PC에서 켜기'))
-    await click(buttonNamed('이 PC에서 켜기', dialog() ?? doc))
+    ok('켜기 확인창 — Esc로 닫으면 저장하지 않고 포커스는 켜기 단추로', !dialog() && sent('PUT', '/api/google-aio/settings').length === 0 && doc.activeElement === buttonNamed('이 PC를 측정 담당으로'), doc.activeElement?.outerHTML)
+    await click(buttonNamed('이 PC를 측정 담당으로'))
+    await click(buttonNamed('이 PC를 측정 담당으로', dialog() ?? doc))
     await waitFor(() => Boolean(buttonNamed('지금 재기')))
     const put = sent('PUT', '/api/google-aio/settings')
     ok('켜기 — JSON 본문 { enabled: true } 하나 · 상태를 다시 읽어 지금 재기가 보인다', put.length === 1 && put[0]?.type === 'application/json' && JSON.stringify(put[0]?.body) === JSON.stringify({ enabled: true }) && Boolean(buttonNamed('지금 재기')) && !dialog(), put)
@@ -418,7 +443,8 @@ const MEASURING = '브랜드 측정이 도는 중이라 시작하지 않았어�
     ok('「읽지 못한 회차 1개」 — 숨기지 않고 알린다', text().includes('읽지 못한 회차 1개'), text())
     ok('흔들림 안내 — 「한 번 측정은 흔들립니다 — 두 번 이상 같은 방향일 때만 판단하세요」', text().includes(AIO_NOISE_NOTE), text())
     ok('직전 같은 조건 회차와 — 두 회차 모두 잰 질문으로만 견준다(공통 n개)', /두 회차 모두 잰 질문 4개/.test(text()), text())
-    ok('함께 나온 경쟁사 — 판정이 준 이름 · 개요 수', text().includes('경쟁가짜민박 1'), text())
+    const rivalRows = [...host.querySelectorAll('.gaio-rivals tbody tr')].map((r) => r.textContent ?? '')
+    ok('경쟁사와 견주기 — 우리 · 경쟁사가 같은 분모로 한 표(우리 표시)', rivalRows.length === 2 && rivalRows.some((r) => r.includes('가짜스테이 (우리)')) && rivalRows.some((r) => r.startsWith('경쟁가짜민박') && r.includes('1/2')), rivalRows)
 
     // 질문 표 — 칸 기호 · aria-label · 범례 · k/N.
     const qrows = [...host.querySelectorAll('.gaio-qtable tbody tr')]
@@ -594,7 +620,7 @@ const MEASURING = '브랜드 측정이 도는 중이라 시작하지 않았어�
     // (파2) 도는 중에 다른 탭에서 이 PC를 꺼도 — 다음 질문 전까지는 돌므로 진행과 「중단」을 보인다(켜기 단추가 진행을 가리지 않음).
     st = status({ enabled: false, running: progress({ done: 5 }), view: null })
     await mount(live)
-    ok('도는 중 · 이 PC 꺼짐 — 진행(role=status)과 「중단」을 보이고 「이 PC에서 켜기」는 없다', (progressEl()?.textContent ?? '').includes('5/50') && Boolean(buttonNamed('중단')) && !buttonNamed('이 PC에서 켜기'), text())
+    ok('도는 중 · 이 PC 꺼짐 — 진행(role=status)과 「중단」을 보이고 「이 PC에서 켜기」는 없다', (progressEl()?.textContent ?? '').includes('5/50') && Boolean(buttonNamed('중단')) && !buttonNamed('이 PC를 측정 담당으로'), text())
     await unmount()
 
     // (하) 판정 엔진 키 없음 — 시작 안 함(지금 재기 · 다시 판정 없음).
@@ -775,6 +801,33 @@ const MEASURING = '브랜드 측정이 도는 중이라 시작하지 않았어�
     st = status({ running: progress({ resumed: true, planned: 41, done: 2, searches: 3, maxSearches: 92 }), view: VIEW })
     await mount(live)
     ok('이어 재기 진행 — 「이번에 2/41문항 · 검색 3/92회」(확인창의 최대 검색과 같은 기준)', (progressEl()?.textContent ?? '').includes('이어 재는 중… 이번에 2/41문항') && (progressEl()?.textContent ?? '').includes('검색 3/92회'), progressEl()?.textContent)
+    await unmount()
+
+    // ── 정기진단 보고서 「검색 AI 노출 (참고)」 절(components/ReportSearchAi.tsx) — 상태 GET만, 점수 밖 표시 · 경쟁사 표 · 없으면 절 없음. ──
+    const { default: ReportSearchAi } = await import('../src/components/ReportSearchAi')
+    const mountReport = async (handler: (a: Asked) => Reply) => {
+      reply = handler
+      const next = createRoot(host)
+      root = next
+      await React.act(async () => next.render(React.createElement(ReportSearchAi, { tenantId: TENANT, brandName: '가짜스테이' })))
+      await settle(4)
+    }
+    const NP = `/api/naver-aib/${TENANT}`
+    await mountReport((a) => (a.path === P && a.method === 'GET' ? { status: 200, body: status({ view: viewOf([R_OLD, R_DONE]) }) } : { status: 404, body: 'Not Found' }))
+    const rsaRows = [...host.querySelectorAll('.rsa-rivals tbody tr')].map((r) => r.textContent ?? '')
+    ok(
+      '보고서 절 — 「검색 AI 노출 (참고)」 · 점수에 넣지 않음 · 구글만(네이버 404는 빼고) · 최근 회차 날짜 · 노출 75%',
+      text().includes('검색 AI 노출 (참고)') && text().includes('AEO 점수에는 넣지 않습니다') && text().includes('구글 AI 개요') && !text().includes('네이버 AI 브리핑') && text().includes('2026. 11. 10.') && text().includes('75%'),
+      text(),
+    )
+    ok('보고서 절 — 경쟁사 표(우리 표시 · 같은 분모)', rsaRows.length === 2 && rsaRows.some((r) => r.includes('가짜스테이 (우리)') && r.includes('1/2')) && rsaRows.some((r) => r.startsWith('경쟁가짜민박') && r.includes('1/2')), rsaRows)
+    ok('보고서 절 — 상태 GET만(계획 · 실행 · 계정 요청 없음)', asked.every((a) => a.method === 'GET' && (a.path === P || a.path === NP)), asked)
+    await unmount()
+    await mountReport((a) => (a.path === P || a.path === NP ? { status: 200, body: status({ view: null, unreadableRuns: 0, lastRunAt: null }) } : { status: 404, body: 'Not Found' }))
+    ok('보고서 절 — 두 면 모두 잰 회차가 없으면 절을 그리지 않는다', text() === '', text())
+    await unmount()
+    await mountReport(() => ({ status: 404, body: 'Not Found' }))
+    ok('보고서 절 — 웹(404)이면 절을 그리지 않는다', text() === '', text())
     await unmount()
 
     ok('가짜 fetch — /api/ 밖(진짜 SerpAPI · LLM 포함)으로 나가려 한 요청이 없다', outside.length === 0, outside)
