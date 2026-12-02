@@ -1034,6 +1034,22 @@
   font-size: 12px;
   color: var(--muted);
 }
+/* 경쟁사 정하는 방법(BrandOnboarding.tsx) — 자동 추천(기본) 목록 · 직접 입력 칸. 고르는 칸은 .lang-pick과 같은 꼴. */
+.comp-mode {
+  margin-bottom: 8px;
+}
+.comp-auto {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.comp-auto-list {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13.5px;
+  line-height: 1.7;
+}
 /* 질문 언어(BrandOnboarding.tsx) — 한국어 / 영어. 영어는 지역 꼬리표 · id 꼬리로 한국어 측정과 나뉜다. */
 .lang-pick {
   display: flex;

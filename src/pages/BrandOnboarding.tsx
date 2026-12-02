@@ -433,6 +433,8 @@ export default function BrandOnboarding() {
     }
   }, [measuring, measureVia])
   const [compMsg, setCompMsg] = useState<string | null>(null)
+  // 경쟁사 정하는 방법 — 기본은 자동 추천(추천 5곳을 그대로 쓴다), 고르면 직접 입력(칸에서 고친다). 2026-12-02 사용자 요청.
+  const [compMode, setCompMode] = useState<'auto' | 'manual'>('auto')
   // 코호트 표기 불일치 방지 — 기존 브랜드의 업종·지역을 자동완성으로 제공한다.
   const [cohortIndustries, setCohortIndustries] = useState<string[]>([])
   const [cohortRegions, setCohortRegions] = useState<string[]>([])
@@ -820,7 +822,7 @@ export default function BrandOnboarding() {
         const list = r.ok ? ((await r.json()) as { name: string; domain?: string }[]) : []
         if (Array.isArray(list) && list.length) {
           fill(list)
-          setCompMsg(`✓ 경쟁사 ${list.length}곳 자동 추론됨 — 검토 후 수정하세요.`)
+          setCompMsg(`✓ 경쟁사 ${Math.min(list.length, COMPETITOR_MEASURED_MAX)}곳 자동 추천됨 — 바꾸려면 「직접 입력」을 고르세요.`)
         } else setCompMsg('경쟁사 자동 추론 결과가 없습니다 — 직접 입력하세요.')
       } catch {
         setCompMsg(null)
@@ -855,7 +857,7 @@ export default function BrandOnboarding() {
               if (!pj.pending) {
                 if (pj.competitors.length) {
                   fill(pj.competitors)
-                  setCompMsg(`✓ 경쟁사 ${pj.competitors.length}곳 자동 추론됨 — 검토 후 수정하세요.`)
+                  setCompMsg(`✓ 경쟁사 ${Math.min(pj.competitors.length, COMPETITOR_MEASURED_MAX)}곳 자동 추천됨 — 바꾸려면 「직접 입력」을 고르세요.`)
                 } else setCompMsg('경쟁사 자동 추론 결과가 없습니다 — 직접 입력하세요.')
                 return
               }
@@ -935,6 +937,7 @@ export default function BrandOnboarding() {
     setCompMsg(null)
     setMarketScope('local')
     setQuestionLanguage('ko')
+    setCompMode('auto')
     setBuyer('')
     setScopeTouched(false)
     setScopeInferred(null)
@@ -1097,7 +1100,8 @@ export default function BrandOnboarding() {
     // 키 없는 엔진이 걸러진다(부분 저하).
     engines,
     // 질문 배분은 서버가 정한다(위 TenantDraft 주석 참고).
-    competitors: parseCompetitors(competitorsRaw),
+    // 자동 추천 방식은 보이는 5곳만 보낸다(직접 입력 방식은 적은 대로 — 6번째부터는 서버가 대기로 둔다).
+    competitors: compMode === 'auto' ? compLines.slice(0, COMPETITOR_MEASURED_MAX) : compLines,
     // 주소 한 줄 + 3단계에서 고른 사실. 주소와 값이 겹치면 고른 쪽이 보통 더 자세하다.
     factGraph: [
       ...(address.trim()
@@ -1184,7 +1188,17 @@ export default function BrandOnboarding() {
       }
       const list = (await res.json()) as { name: string; domain: string }[]
       if (!Array.isArray(list) || list.length === 0) {
-        setCompMsg('추천 결과가 없습니다 — 직접 입력해 주세요.')
+        setCompMsg('추천 결과가 없습니다 — 「직접 입력」을 골라 적어 주세요.')
+        return
+      }
+      // 자동 추천 방식이면 목록을 새 추천 5곳으로 바꾼다(더하지 않는다). 직접 입력 방식은 아래처럼 빈자리만 채운다.
+      if (compMode === 'auto') {
+        const top = list.filter((c) => c.name).slice(0, COMPETITOR_MEASURED_MAX)
+        setCompetitorsRaw(top.map((c) => (c.domain ? `${c.name}, ${c.domain}` : c.name)).join('\n'))
+        const noDomain = top.filter((c) => !c.domain).length
+        setCompMsg(
+          `✓ 경쟁사 ${top.length}곳 자동 추천됨${noDomain ? ` — 도메인 미확인 ${noDomain}곳은 이름으로만 판정합니다` : ''}. 바꾸려면 「직접 입력」을 고르세요.`,
+        )
         return
       }
       const existing = new Set(
@@ -1805,27 +1819,76 @@ export default function BrandOnboarding() {
 
       <StageShell id="stage-4" code="4" title="경쟁사" status={s4}>
         <div className="field">
-          <div className="onboard-comp-label">
-            <span>경쟁사 (선택 · 한 줄에 하나: 이름, 도메인)</span>
-            {addrLookupOn && (
-              <button
-                type="button"
-                className="ghost"
-                onClick={suggestCompetitors}
-                disabled={!canSuggestComp || suggestingComp}
-                title={canSuggestComp ? '' : '브랜드명·업종을 먼저 채우세요'}
-              >
-                {suggestingComp ? withElapsed('추천 중…', compSec) : '경쟁사 자동 추천 (ChatGPT+Gemini)'}
-              </button>
-            )}
+          <div className="lang-pick comp-mode" role="radiogroup" aria-label="경쟁사 정하는 방법">
+            {(
+              [
+                ['auto', '자동 추천 (기본)', `업종 · 지역(시장 범위)에 맞는 경쟁사 ${COMPETITOR_MEASURED_MAX}곳을 AI가 찾아 그대로 씁니다`],
+                ['manual', '직접 입력', '경쟁사를 직접 적거나 추천 목록을 고칩니다'],
+              ] as const
+            ).map(([id, title, desc]) => (
+              <label key={id} className={`lang-option${compMode === id ? ' on' : ''}`}>
+                <input type="radio" name="competitor-mode" checked={compMode === id} onChange={() => setCompMode(id)} />
+                <span>
+                  <b>{title}</b> <span className="hint">{desc}</span>
+                </span>
+              </label>
+            ))}
           </div>
-          <textarea
-            rows={4}
-            value={competitorsRaw}
-            onChange={(e) => setCompetitorsRaw(e.target.value)}
-            placeholder={'예) 경쟁사A, competitor-a.com\n경쟁사B, competitor-b.co.kr'}
-          />
-          {compCount > 0 && (
+          {compMode === 'auto' ? (
+            <div className="comp-auto">
+              {compLines.length > 0 ? (
+                <ol className="comp-auto-list">
+                  {compLines.slice(0, COMPETITOR_MEASURED_MAX).map((c) => (
+                    <li key={c.name}>
+                      <b>{c.name}</b>{' '}
+                      <span className="hint">{c.domains[0] ?? '도메인 미확인 — 이름으로만 판정'}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="hint">
+                  {addrLookupOn
+                    ? '아직 추천된 경쟁사가 없습니다 — 「다시 추천받기」를 누르거나, 비워 두면 첫 측정 때 자동으로 찾습니다.'
+                    : '자동 채우기 뒤 CI에서 1~2분 안에 채워집니다. 비워 두면 첫 측정 때 자동으로 찾습니다.'}
+                </p>
+              )}
+              {addrLookupOn && (
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={suggestCompetitors}
+                  disabled={!canSuggestComp || suggestingComp}
+                  title={canSuggestComp ? '' : '브랜드명·업종을 먼저 채우세요'}
+                >
+                  {suggestingComp ? withElapsed('추천 중…', compSec) : '다시 추천받기'}
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="onboard-comp-label">
+                <span>경쟁사 (한 줄에 하나: 이름, 도메인)</span>
+                {addrLookupOn && (
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={suggestCompetitors}
+                    disabled={!canSuggestComp || suggestingComp}
+                    title={canSuggestComp ? '' : '브랜드명·업종을 먼저 채우세요'}
+                  >
+                    {suggestingComp ? withElapsed('추천 중…', compSec) : '자동 추천으로 빈자리 채우기'}
+                  </button>
+                )}
+              </div>
+              <textarea
+                rows={5}
+                value={competitorsRaw}
+                onChange={(e) => setCompetitorsRaw(e.target.value)}
+                placeholder={'예) 경쟁사A, competitor-a.com\n경쟁사B, competitor-b.co.kr'}
+              />
+            </>
+          )}
+          {compMode === 'manual' && compCount > 0 && (
             <span className={compCount > COMPETITOR_MEASURED_MAX ? 'error' : 'hint'} role="status">
               {compCount > COMPETITOR_MEASURED_MAX
                 ? `${compCount}곳 — 함께 측정은 앞 ${COMPETITOR_MEASURED_MAX}곳까지입니다. ${COMPETITOR_MEASURED_MAX + 1}번째부터(${compOverflow.join(', ')})는 대기로 측정하지 않으니, 중요한 곳을 위로 올리거나 지우세요.`
@@ -1833,10 +1896,8 @@ export default function BrandOnboarding() {
             </span>
           )}
           <span className="hint">
-            경쟁사를 넣으면 Share of Mention·순위 비교가 가능합니다.{' '}
-            <b>URL에서 자동 채우기</b>를 하면 경쟁사도 자동 추론되어 이 칸에 채워집니다
-            {addrLookupOn ? ' (로컬: 즉시).' : ' (배포: CI에서 ~1-2분 뒤 자동 표시).'} 결과는 <b>best-effort</b>이니 직접
-            검토·수정하세요. 비워 두면 측정 시 다시 추론합니다.
+            경쟁사와 같은 질문으로 함께 재서 비교 그룹 순위를 냅니다. 함께 측정은 {COMPETITOR_MEASURED_MAX}곳까지입니다.
+            {compMode === 'auto' ? ' 추천이 맞지 않으면 「직접 입력」으로 바꿔 고치세요.' : ' 6번째 줄부터는 대기로 측정하지 않습니다.'}
           </span>
           {compMsg && (
             <span className={compMsg.startsWith('✗') ? 'error' : 'hint'} role="status">
