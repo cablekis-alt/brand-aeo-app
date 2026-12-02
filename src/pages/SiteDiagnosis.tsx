@@ -251,6 +251,54 @@ export default function SiteDiagnosis() {
     }
   }
 
+  // AI 출입 규칙(robots.txt) 판정 상자 — 결과의 「상세 진단(개발자용)」 맨 위에 넣는다(로봇 이름 목록은 개발자용이다). 쉬운 요약의
+  // 「AI 출입 허용」 줄은 같은 판정을 robots로 받는다.
+  const crawlerPanel = robots ? (
+    <section className="crawler-panel">
+      <h3>AI 크롤러 접근</h3>
+      <p className="hint" style={{ marginTop: 0 }}>
+        이 페이지의 <code>robots.txt</code>를 읽은 결과입니다.{' '}
+        {/* 「여기서 바꿀 수 없습니다」는 화면 조작 안내라 종이에는 싣지 않는다 — 판정의 출처(robots.txt)는 남긴다. */}
+        <span className="no-print">
+          <b>읽기 전용</b>이며 여기서 바꿀 수 없습니다 — 고객 사이트의 파일이므로 수정은 그쪽에서 해야 합니다.{' '}
+        </span>
+        아래 점수의 「AI 크롤러 접근·색인」이 이 판정을 그대로 씁니다.
+      </p>
+      <div className="crawler-groups">
+        <div>
+          <p className="crawler-head">
+            답변·검색 봇
+            <span className="muted"> — 라이브 인용·노출을 만듭니다. 여기가 막히면 치명적입니다.</span>
+          </p>
+          <ul className="crawler-list">
+            {robots.searchBots.map((b) => (
+              <li key={b.name} className={b.allowed ? 'ok' : 'no'}>
+                <span aria-hidden="true">{b.allowed ? '✓' : '✕'}</span>
+                {b.name}
+                <span className="sr-only">{b.allowed ? ' 허용' : ' 차단'}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <p className="crawler-head">
+            학습 봇
+            <span className="muted"> — 차단해도 노출에는 거의 영향이 없습니다.</span>
+          </p>
+          <ul className="crawler-list">
+            {robots.trainingBots.map((b) => (
+              <li key={b.name} className={b.allowed ? 'ok' : 'no'}>
+                <span aria-hidden="true">{b.allowed ? '✓' : '✕'}</span>
+                {b.name}
+                <span className="sr-only">{b.allowed ? ' 허용' : ' 차단'}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
+  ) : null
+
   return (
     <>
       <p className="brand no-print">실행</p>
@@ -365,52 +413,7 @@ export default function SiteDiagnosis() {
           </header>
         </>
       )}
-      {report && robots && (
-        <section className="crawler-panel">
-          <h3>AI 크롤러 접근</h3>
-          <p className="hint" style={{ marginTop: 0 }}>
-            이 페이지의 <code>robots.txt</code>를 읽은 결과입니다.{' '}
-            {/* 「여기서 바꿀 수 없습니다」는 화면 조작 안내라 종이에는 싣지 않는다 — 판정의 출처(robots.txt)는 남긴다. */}
-            <span className="no-print">
-              <b>읽기 전용</b>이며 여기서 바꿀 수 없습니다 — 고객 사이트의 파일이므로 수정은 그쪽에서 해야 합니다.{' '}
-            </span>
-            아래 점수의 「AI 크롤러 접근·색인」이 이 판정을 그대로 씁니다.
-          </p>
-          <div className="crawler-groups">
-            <div>
-              <p className="crawler-head">
-                답변·검색 봇
-                <span className="muted"> — 라이브 인용·노출을 만듭니다. 여기가 막히면 치명적입니다.</span>
-              </p>
-              <ul className="crawler-list">
-                {robots.searchBots.map((b) => (
-                  <li key={b.name} className={b.allowed ? 'ok' : 'no'}>
-                    <span aria-hidden="true">{b.allowed ? '✓' : '✕'}</span>
-                    {b.name}
-                    <span className="sr-only">{b.allowed ? ' 허용' : ' 차단'}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div>
-              <p className="crawler-head">
-                학습 봇
-                <span className="muted"> — 차단해도 노출에는 거의 영향이 없습니다.</span>
-              </p>
-              <ul className="crawler-list">
-                {robots.trainingBots.map((b) => (
-                  <li key={b.name} className={b.allowed ? 'ok' : 'no'}>
-                    <span aria-hidden="true">{b.allowed ? '✓' : '✕'}</span>
-                    {b.name}
-                    <span className="sr-only">{b.allowed ? ' 허용' : ' 차단'}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </section>
-      )}
-      {report && <SiteReportView report={report} />}
+      {report && <SiteReportView report={report} robots={robots} crawler={crawlerPanel} />}
       {report && entity?.kind === 'checked' && <EntityMatchPanel report={entity.report} />}
       {report && entity?.kind === 'skipped' && (
         // 고른 브랜드 이름이 나오는 화면 안내라 종이에는 싣지 않는다 — 남의 사이트 PDF에 다른 브랜드 이름이 찍히면 안 된다.

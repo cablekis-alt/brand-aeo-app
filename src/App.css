@@ -1361,6 +1361,190 @@
   overflow-wrap: anywhere;
 }
 
+/*
+ * 사이트 진단 「한눈에 보기」(components/SitePlainSummary.tsx) — 쉬운 말 요약. 왼쪽 띠 색이 결론의 결(좋음 · 보통 · 손볼 것 · 막힘)이다.
+ * 그 아래 「상세 진단(개발자용)」은 화면에서 접고 종이에는 늘 싣는다.
+ */
+.plain-summary {
+  padding: 18px 22px 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--muted);
+  border-radius: var(--r-card);
+}
+.plain-summary.tone-good { border-left-color: var(--good); }
+.plain-summary.tone-ok { border-left-color: var(--warn, #b7791f); }
+.plain-summary.tone-fix,
+.plain-summary.tone-blocked { border-left-color: var(--bad); }
+.plain-headline {
+  margin: 0 0 4px;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--ink);
+  max-width: 68ch;
+}
+.plain-summary .plain-h {
+  margin: 18px 0 8px;
+  padding: 0;
+  border: 0;
+  font-size: 14px;
+}
+.plain-status,
+.plain-todos {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.plain-status li {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.plain-badge {
+  align-self: start;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.plain-status li.st-good .plain-badge { color: var(--good); }
+.plain-status li.st-fix .plain-badge { color: var(--bad); }
+.plain-status li.st-unknown .plain-badge,
+.plain-status li.st-ok .plain-badge { color: var(--ink-2); }
+.plain-label {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.plain-text {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 1.55;
+}
+.plain-todos li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.plain-todo-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: baseline;
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.plain-n {
+  font-family: var(--mono);
+  font-weight: 700;
+  color: var(--ink);
+}
+.plain-who {
+  font-weight: 700;
+  color: var(--accent);
+}
+.plain-task {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.55;
+}
+.plain-effect {
+  margin: 3px 0 0;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.plain-terms {
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  background: var(--bg-2, rgba(127, 127, 127, 0.08));
+  border-radius: 2px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.plain-terms dt {
+  margin: 0 0 2px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.plain-terms dd {
+  margin: 0;
+  line-height: 1.55;
+}
+.plain-next {
+  margin: 14px 0 0;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.plain-next b {
+  margin-right: 6px;
+}
+
+.site-details {
+  margin-top: 16px;
+}
+.site-details-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 9px;
+  border-top: 1px solid var(--ink);
+}
+.site-details-title {
+  margin: 0;
+  font-size: 15px;
+}
+.site-details-lead {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.site-details[data-open='false'] .site-details-body {
+  display: none;
+}
+.site-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+/* AI 출입 규칙 상자는 테두리 상자라 첫 제목에 섹션 머리선 · 위 여백을 두지 않는다(그 여백이 상자 위 빈 칸으로 보였다). */
+.crawler-panel > h3:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+/* 총점을 모를 때 — 큰 숫자 글꼴 대신 글자로(「—」가 검은 막대로 보였다). */
+.total-unknown {
+  margin-left: 8px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+@media (max-width: 560px) {
+  .plain-status li {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
+@media print {
+  .site-details[data-open='false'] .site-details-body { display: flex; }
+  .plain-summary { break-inside: auto; }
+  .plain-status li, .plain-todos li { break-inside: avoid; }
+  .plain-summary .plain-h { break-after: avoid; }
+  .site-details { break-before: page; }
+  .plain-terms { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}
+
 /* 설명 문장 칸의 색·크기. 정렬과 줄바꿈은 표 기본 규칙 다음에 오는 블록이 맡는다. */
 td.judgment {
   color: var(--muted);
