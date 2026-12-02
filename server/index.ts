@@ -7,7 +7,7 @@ import { packagedDataMode } from './appPaths.js';
 import { seedFirstRunIfEmpty } from './seedFirstRun.js';
 import { runBrandUnify } from './brandUnify.js';
 import { collectPage } from './aeo/collectPage.js';
-import { inferAddressViaSearch, inferAliases, inferBrandFields, inferBrandFromDomain, inferBrandFromName, inferCompetitors, inferMarketScope } from './brandInference.js';
+import { inferAddressViaSearch, inferAliases, inferBrandFields, inferBrandFromDomain, inferBrandFromName, inferCompetitors, inferMarketScope, inferQuestionProfile } from './brandInference.js';
 import { normalizeTenantScope, writeTenantScope } from './tenantScopeStore.js';
 import { readPublishSettings, updatePublishSettings } from './publishSettingsStore.js';
 import { createExtraArticle, ExtraArticlesError, patchExtraArticle, readExtraArticles } from './extraArticles.js';
@@ -22,6 +22,7 @@ import { generateBrief, readBriefs } from './contentBrief.js';
 import { adaptForChannel, readAdaptations } from './channelAdapt.js';
 import { buildPortfolio } from './portfolio.js';
 import { describeProfileEditor, planProfileEdit, saveProfileEdit } from './brandProfileEditor.js';
+import { describeQuestionProfile, planRegenerate, saveQuestionProfile, saveRegenerate } from './questionProfileEditor.js';
 import { describeOwnedDomains, planOwnedDomains, saveOwnedDomains } from './ownedDomainsEditor.js';
 import {
   buildEditorState,
@@ -2564,6 +2565,42 @@ app.put('/api/tenants/:tenantId/profile', async (req, res) => {
   }
 });
 
+// 질문 설계 정보 · 전용 질문 골라 다시 만들기(questionProfileEditor.ts) — 기본 정보 서랍의 「질문 설계」. Express 전용이다(Vercel 함수 12/12).
+app.get('/api/tenants/:tenantId/question-profile', async (req, res) => {
+  try {
+    res.json(await describeQuestionProfile(req.params.tenantId, store));
+  } catch (err) {
+    sendEditorError(res, err);
+  }
+});
+
+// 설계 정보만 저장 — 질문지는 그대로(다음에 질문을 새로 만들 때부터 쓴다).
+app.put('/api/tenants/:tenantId/question-profile', async (req, res) => {
+  try {
+    res.json(await saveQuestionProfile(req.params.tenantId, req.body));
+  } catch (err) {
+    sendEditorError(res, err);
+  }
+});
+
+// 고른 전용 질문의 새 문장 미리보기(AI로 만든다 — 서버가 30분 들고 있다). 쓰지 않는다.
+app.post('/api/tenants/:tenantId/question-profile/regenerate/plan', async (req, res) => {
+  try {
+    res.json(await planRegenerate(req.params.tenantId, req.body, store));
+  } catch (err) {
+    sendEditorError(res, err);
+  }
+});
+
+// 미리보기 열쇠로 저장 — 새 판 질문지 · 오버레이 판 · 경쟁사 목록 지문. 측정 중이면 409.
+app.put('/api/tenants/:tenantId/question-profile/regenerate', async (req, res) => {
+  try {
+    res.json(await saveRegenerate(req.params.tenantId, req.body, store));
+  } catch (err) {
+    sendEditorError(res, err);
+  }
+});
+
 // 자사 사이트 주소 더하기 · 빼기(ownedDomainsEditor.ts) — 저장소 설정 브랜드도 고친다. 「지난 측정에도 적용」은 저장 때 판정 · 점수 · 순위를
 // 다시 쓴다. Express 전용이다(Vercel 함수 12/12).
 app.get('/api/tenants/:tenantId/owned-domains', async (req, res) => {
@@ -3312,6 +3349,31 @@ app.post('/api/infer', async (req, res) => {
       }
       const text = typeof req.body?.text === 'string' ? req.body.text : '';
       res.json(await inferMarketScope(brandName, industry, text));
+      return;
+    }
+    if (kind === 'question-profile') {
+      // 질문 설계 정보 추천(등록 화면 「질문 설계」). 배포 api/infer.ts와 같은 계약 — 실패하면 {profile: null}.
+      const s = (v: unknown) => (typeof v === 'string' ? v : '');
+      const brandName = s(req.body?.brandName);
+      const industry = s(req.body?.industry);
+      if (!brandName.trim() || !industry.trim()) {
+        res.status(400).json({ error: 'brandName, industry가 필요합니다.' });
+        return;
+      }
+      const scopeRaw = s(req.body?.marketScope);
+      const marketScope: MarketScope = (MARKET_SCOPES as string[]).includes(scopeRaw) ? (scopeRaw as MarketScope) : 'local';
+      const facts = Array.isArray(req.body?.facts) ? (req.body.facts as unknown[]).filter((f): f is string => typeof f === 'string') : [];
+      const profile = await inferQuestionProfile({
+        brandName,
+        industry,
+        region: s(req.body?.region),
+        marketScope,
+        buyer: s(req.body?.buyer),
+        domain: s(req.body?.domain),
+        facts,
+        language: s(req.body?.language),
+      });
+      res.json({ profile: profile ?? null });
       return;
     }
     if (kind === 'address') {

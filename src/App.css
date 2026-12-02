@@ -971,6 +971,34 @@
   display: flex;
   gap: 8px;
 }
+/* 질문 설계(선택) — 전용 · 이름 넣은 질문의 방향(BrandOnboarding.tsx). 공통 질문에는 쓰지 않는다. */
+.onboard-qprofile {
+  margin: 4px 0 14px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  min-width: 0;
+}
+.onboard-qprofile legend {
+  padding: 0 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.onboard-qprofile > .hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.onboard-qprofile .onboard-grid {
+  gap: 12px;
+}
+.onboard-qprofile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
 .onboard-cli {
   margin-top: 8px;
 }
@@ -8867,6 +8895,130 @@ tr.ms-run-child td:nth-child(2) {
   margin: 0;
   font-size: 12.5px;
   color: var(--muted);
+}
+
+/* 기본 정보 서랍의 「질문 설계」 칸(components/QuestionProfilePanel.tsx) — 자사 사이트 주소 칸(.od)과 같은 틀. */
+.qp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.qp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.qp-field input {
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 2px;
+  font: inherit;
+  font-size: 12.5px;
+}
+.qp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.qp-own,
+.qp-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.qp-own-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.qp-count {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.qp-count.ok {
+  color: var(--good);
+}
+.qp-count.low {
+  color: var(--bad);
+}
+.qp-list,
+.qp-swap {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.qp-list li,
+.qp-swap li {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.qp-list label {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+.qp-list input {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.qp-text {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.qp-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding-left: 22px;
+}
+.qp-tag-focus {
+  color: var(--accent);
+  font-weight: 600;
+}
+.qp-tag-bad {
+  color: var(--bad);
+  font-weight: 600;
+}
+.qp-list li.qp-bad .qp-text {
+  color: var(--bad);
+}
+.qp-from {
+  margin: 0;
+  color: var(--muted);
+  text-decoration: line-through;
+  overflow-wrap: anywhere;
+}
+.qp-to {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  margin: 0;
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.qp-msg {
+  color: var(--ink);
 }
 
 /* 기본 정보 서랍의 「자사 사이트 주소」 칸(components/OwnedDomainsEditor.tsx) — 기본 정보와 따로 저장하므로 머리선으로 나눈다. */

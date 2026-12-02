@@ -5,7 +5,8 @@ import { OpenAiEngineClient } from './engines/openaiEngineClient.js';
 import type { EngineClient } from './engines/types.js';
 import { OpenAiJudgeClient } from './engines/openaiJudgeClient.js';
 import { parseJsonLoose } from './jsonParse.js';
-import { MARKET_SCOPES, type MarketScope } from '../src/prompts/types.js';
+import { MARKET_SCOPES, type MarketScope, type QuestionProfile } from '../src/prompts/types.js';
+import { normalizeQuestionProfile } from '../src/prompts/b1-question-bank.js';
 
 // 한국 도로명/지번 주소 패턴 (온보딩 폼의 것과 동일) — 그라운딩 응답에서 주소만 검증·추출.
 const KR_ADDRESS =
@@ -314,6 +315,52 @@ b2b이면 buyer에 실제로 구매를 정하는 사람을 한 줄로 적으세�
     }
   }
   return fallback;
+}
+
+export interface QuestionProfileInput {
+  brandName: string;
+  industry: string;
+  region: string;
+  marketScope: MarketScope;
+  buyer?: string;
+  domain?: string;
+  /** 등록 화면에서 고른 사실(「claim: value」). */
+  facts?: string[];
+  /** 영어 질문 측정이면 'en' — 질문하는 사람을 해외 고객으로 본다. */
+  language?: string;
+}
+
+/**
+ * 질문 설계 정보 추천 — 등록 화면 「질문 설계」 칸의 처음 값. 사람이 고쳐서 쓴다(그대로 저장하지 않는다).
+ * 「답이 될 조건」은 이 브랜드가 **실제로** 갖춘 것만 고르게 한다 — 지어낸 조건으로 질문을 만들면 측정이 그 브랜드에 유리한 척만 한다.
+ * 실패하면 빈 값(undefined) — 그 브랜드는 예전처럼 업종 · 지역 · 시장 범위로만 질문을 만든다.
+ */
+export async function inferQuestionProfile(input: QuestionProfileInput): Promise<QuestionProfile | undefined> {
+  const { brandName, industry, region, marketScope } = input;
+  if (!process.env.GEMINI_API_KEY || !brandName.trim() || !industry.trim()) return undefined;
+  const facts = (input.facts ?? []).map((f) => f.trim()).filter(Boolean).slice(0, 15);
+  const system = '당신은 AI 검색 가시성(AEO) 측정 질문을 설계하는 도우미입니다. 반드시 JSON 객체만 반환하세요.';
+  const user = `브랜드: "${brandName}"${input.domain ? ` (홈페이지 ${input.domain})` : ''} · 업종: "${industry}" · 지역: "${region}"
+시장 범위: ${marketScope === 'b2b' ? `B2B형(구매자: ${input.buyer || '기업 고객'})` : marketScope === 'national' ? '전국형' : '지역형'}${input.language === 'en' ? ' · 질문은 영어(해외 고객이 묻는다)' : ''}
+${facts.length ? `등록 때 확인한 사실:\n${facts.map((f) => `- ${f}`).join('\n')}\n` : ''}
+이 브랜드를 AI 답변 속에서 측정할 「브랜드 이름 없는 질문」을 만들기 위한 설계 정보를 채우세요. 홈페이지 · 검색으로 이 브랜드가 실제로 하는 일을 확인하고 쓰세요.
+- audience: AI에 이 업종 질문을 실제로 입력하는 사람 한 줄(예: "대구 · 경북으로 치료받으러 오는 해외 환자와 보호자"). 60자 이내.
+- focusTopics: 이 브랜드의 주력 서비스 · 상품 3~6개(한국어 명사구, 각 12자 이내. 예: "암 치료", "로봇수술").
+- answerConditions: 이 브랜드가 실제로 답이 되는 조건 2~5개(지역 · 언어 · 서비스 방식 · 대상 등, 각 20자 이내. 예: "대구 · 서울 밖", "러시아어 통역").
+  확인되지 않은 조건은 넣지 마세요.
+- excludedTopics: 이 업종에서 흔히 묻지만 이 브랜드는 하지 않는 주제 0~4개(각 12자 이내). 모르면 빈 배열.
+스키마: {"audience": string, "focusTopics": string[], "answerConditions": string[], "excludedTopics": string[]}
+설명 없이 JSON만 반환하세요.`;
+  // 그라운딩(검색) 쪽이 브랜드의 실제 서비스를 더 잘 안다. 실패하면 순수 추론으로 한 번 더.
+  for (const client of [new GeminiEngineClient(), new GeminiJudgeClient()]) {
+    try {
+      const profile = normalizeQuestionProfile(parseJsonLoose<unknown>((await client.call({ system, user })).text));
+      if (profile) return profile;
+    } catch (err) {
+      console.error('[inferQuestionProfile] 추론 실패:', err instanceof Error ? err.message : err);
+    }
+  }
+  return undefined;
 }
 
 /** 시장 범위별 경쟁사 요청 문장 — 지역형만 지역으로 좁힌다. */

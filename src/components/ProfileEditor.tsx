@@ -12,6 +12,7 @@ import {
 } from '../lib/api'
 import { isAddressLike, scopeLabel } from '../lib/brandVariant'
 import OwnedDomainsEditor from './OwnedDomainsEditor'
+import QuestionProfilePanel from './QuestionProfilePanel'
 import { MARKET_SCOPES, NATIONAL_REGION, type MarketScope } from '../prompts/types'
 
 /**
@@ -81,6 +82,9 @@ export default function ProfileEditor({
   // 자사 사이트 주소 칸은 따로 저장한다 — 닫을 때 묻는 데만 함께 센다.
   const [domainsDirty, setDomainsDirty] = useState(false)
   const [domainsBusy, setDomainsBusy] = useState(false)
+  // 질문 설계 칸(QuestionProfilePanel) — 자사 사이트 주소 칸처럼 따로 저장한다. 닫기 · 측정 화면으로 가기는 이 칸의 상태도 본다.
+  const [qpDirty, setQpDirty] = useState(false)
+  const [qpBusy, setQpBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmKey, setConfirmKey] = useState<string | null>(null)
   const [saved, setSaved] = useState<ProfileSaveResult | null>(null)
@@ -164,13 +168,13 @@ export default function ProfileEditor({
   }, [tenantId, requestKey, replan])
 
   useEffect(() => {
-    onDirtyChange?.(dirty || domainsDirty)
-  }, [dirty, domainsDirty, onDirtyChange])
+    onDirtyChange?.(dirty || domainsDirty || qpDirty)
+  }, [dirty, domainsDirty, qpDirty, onDirtyChange])
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
 
   const close = () => {
-    if (busy || domainsBusy) return // 저장 중에는 닫지 않는다 — 닫아도 저장은 끝까지 진행된다.
-    if ((dirty || domainsDirty) && !window.confirm('바꾼 내용을 저장하지 않고 닫을까요?')) return
+    if (busy || domainsBusy || qpBusy) return // 저장 중에는 닫지 않는다 — 닫아도 저장은 끝까지 진행된다.
+    if ((dirty || domainsDirty || qpDirty) && !window.confirm('바꾼 내용을 저장하지 않고 닫을까요?')) return
     onClose()
   }
 
@@ -243,9 +247,10 @@ export default function ProfileEditor({
   }
   const save = () => planned && setConfirmKey(planned.key)
   const goMeasure = () => {
-    if (domainsBusy) return
+    if (domainsBusy || qpBusy) return
     // 자사 사이트 주소 칸에 저장하지 않은 주소가 있으면 묻는다 — 이 단추는 기본 정보를 저장한 뒤에만 보여 그쪽 확인을 거치지 않는다.
     if (domainsDirty && !window.confirm('자사 사이트 주소에 저장하지 않은 바꾼 내용이 있어요. 저장하지 않고 측정 화면으로 갈까요?')) return
+    if (qpDirty && !window.confirm('질문 설계에 저장하지 않은 바뀐 내용이 있어요. 저장하지 않고 측정 화면으로 갈까요?')) return
     setTenantId(tenantId)
     onClose()
     navigate('/measure-tenant')
@@ -385,6 +390,7 @@ export default function ProfileEditor({
           </fieldset>
         )}
         {s && <OwnedDomainsEditor tenantId={tenantId} onSaved={onSaved} onDirtyChange={setDomainsDirty} onBusyChange={setDomainsBusy} />}
+        {s && <QuestionProfilePanel tenantId={tenantId} industry={s.industry} onSaved={onSaved} onDirtyChange={setQpDirty} onBusyChange={setQpBusy} />}
       </div>
 
       {s && dirty && (

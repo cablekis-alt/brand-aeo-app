@@ -10,8 +10,9 @@ import { isAddressLike, isDomainLike, scopeLabel } from '../lib/brandVariant'
 import { MEASURING_NOTE, useMeasureClaim, useMeasureStatus } from '../lib/measureStatus'
 import { durationText, groupMeasureRuns, recentRunDurations } from '../lib/measureRuns'
 import { directionParticle, objectParticle, subjectParticle, topicParticle } from '../lib/korean'
+import { questionProfilePreset, splitProfileList } from '../lib/questionProfilePresets'
 import { BRAND_UNNAMED_DEFAULT } from '../prompts/b1-question-bank'
-import { NATIONAL_REGION, type MarketScope } from '../prompts/types'
+import { NATIONAL_REGION, type MarketScope, type QuestionProfile } from '../prompts/types'
 
 // 한국 주소 best-effort 추출 (시/도 + 시/군/구 + 로/길 + 번지 + 선택 건물). 실패해도 사용자가 직접 수정 가능.
 const KR_ADDRESS =
@@ -120,6 +121,8 @@ interface TenantDraft {
   /** 지역형이면 보내지 않는다(서버 기본). */
   marketScope?: MarketScope
   buyer?: string
+  /** 질문 설계 정보 — 칸이 모두 비면 보내지 않는다(서버가 정리 · 자르기를 한다, normalizeQuestionProfile). */
+  questionProfile?: QuestionProfile
 }
 
 /** 시장 범위 카드 — 브랜드 추가 화면의 선택지(상용화 UI 7차 시안). */
@@ -376,6 +379,13 @@ export default function BrandOnboarding() {
   // 글 운영용 전용 이름 없는 질문(점수에 셈)을 질문지에 함께 만들지(기본 끔 — 측정 비용이 약 1.7배).
   // 전용 이름 없는 질문은 기본으로 함께 만든다(2026-12-01 결정 — 새 브랜드는 공통 + 전용 26 + 이름 넣은 질문 = 62문항). 진단만 받는 브랜드는 끈다.
   const [withUnnamed, setWithUnnamed] = useState(true)
+  // 질문 설계 정보(2026-12-02) — 전용 · 이름 넣은 질문의 방향. 목록 칸은 쉼표로 나눠 적는다. 비우면 예전처럼 업종 · 지역으로만 만든다.
+  const [qpAudience, setQpAudience] = useState('')
+  const [qpFocus, setQpFocus] = useState('')
+  const [qpConditions, setQpConditions] = useState('')
+  const [qpExcluded, setQpExcluded] = useState('')
+  const [qpBusy, setQpBusy] = useState(false)
+  const [qpMsg, setQpMsg] = useState<string | null>(null)
   const [suggestingComp, setSuggestingComp] = useState(false)
   // 오래 걸리는 작업마다 경과 초. 1단계는 실측 90초가 넘어 침묵이 가장 길다.
   const busySec = useElapsed(busy)
@@ -905,6 +915,12 @@ export default function BrandOnboarding() {
     setScopeTouched(false)
     setScopeInferred(null)
     setScopeChangedAfterComp(false)
+    // 다른 브랜드를 새로 조회했다 — 앞 브랜드의 질문 설계 정보를 넘기지 않는다.
+    setQpAudience('')
+    setQpFocus('')
+    setQpConditions('')
+    setQpExcluded('')
+    setQpMsg(null)
     setBusy(true)
     try {
       const res = await fetch('/api/infer?kind=identify', {
@@ -985,6 +1001,54 @@ export default function BrandOnboarding() {
   }
 
   const effectiveRegion = marketScope === 'local' ? region.trim() : NATIONAL_REGION
+  const questionProfile: QuestionProfile | undefined = (() => {
+    const p: QuestionProfile = {
+      ...(qpAudience.trim() ? { audience: qpAudience.trim() } : {}),
+      ...(splitProfileList(qpFocus).length ? { focusTopics: splitProfileList(qpFocus) } : {}),
+      ...(splitProfileList(qpConditions).length ? { answerConditions: splitProfileList(qpConditions) } : {}),
+      ...(splitProfileList(qpExcluded).length ? { excludedTopics: splitProfileList(qpExcluded) } : {}),
+    }
+    return Object.keys(p).length ? p : undefined
+  })()
+  const qpPreset = questionProfilePreset(industry)
+
+  /** 질문 설계 정보 추천 — 홈페이지 · 검색 · 고른 사실로 채운다. 이미 적은 칸은 덮지 않는다(사람이 고친 값이 먼저다). */
+  async function suggestQuestionProfile() {
+    if (!brandName.trim() || !industry.trim()) return
+    setQpBusy(true)
+    setQpMsg('질문 설계를 추천받는 중…')
+    try {
+      const r = await fetch('/api/infer?kind=question-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          brandName: brandName.trim(),
+          industry: industry.trim(),
+          region: effectiveRegion,
+          marketScope,
+          buyer,
+          domain,
+          facts: picked.map((f) => `${f.claim}: ${f.value}`),
+        }),
+      })
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      const { profile } = (await r.json()) as { profile: QuestionProfile | null }
+      if (!profile) {
+        setQpMsg('추천을 받지 못했습니다 — 직접 적거나 비워 두세요(비우면 업종 · 지역으로만 질문을 만듭니다).')
+        return
+      }
+      setQpAudience((prev) => prev || profile.audience || '')
+      setQpFocus((prev) => prev || (profile.focusTopics ?? []).join(', '))
+      setQpConditions((prev) => prev || (profile.answerConditions ?? []).join(', '))
+      setQpExcluded((prev) => prev || (profile.excludedTopics ?? []).join(', '))
+      setQpMsg('✓ 추천을 채웠습니다 — 이 브랜드가 실제로 하는 것만 남기고 고치세요. 이미 적은 칸은 그대로 뒀습니다.')
+    } catch (err) {
+      console.error('[BrandOnboarding] 질문 설계를 추천받지 못했습니다', err)
+      setQpMsg('추천을 받지 못했습니다 — 직접 적거나 비워 두세요.')
+    } finally {
+      setQpBusy(false)
+    }
+  }
   const tenant: TenantDraft = {
     tenantId: makeTenantId(domain, brandName),
     brandName: brandName.trim(),
@@ -1029,6 +1093,7 @@ export default function BrandOnboarding() {
     // 경쟁사 비움+측정 시 자동 추론된 경쟁사를 코호트로 함께 측정할지. 체크 해제 시에만 false로 전달.
     ...(withCohort ? {} : { autoCohort: false }),
     ...(withUnnamed ? { brandUnnamedCount: BRAND_UNNAMED_DEFAULT } : {}),
+    ...(questionProfile ? { questionProfile } : {}),
   }
 
   // 도메인은 선택 — 홈페이지 없는 브랜드(상호 기반)도 등록·측정할 수 있게 한다(브랜드 소유 인용률만 0이 됨).
@@ -1777,6 +1842,43 @@ export default function BrandOnboarding() {
                 브랜드에 맞습니다. 진단만 받는 브랜드는 꺼도 됩니다. 비교 그룹 경쟁사도 같은 질문을 받아 같은 시험지로 순위를 매깁니다.
               </span>
             </label>
+          )}
+          {canRegister && !registered && (
+            <fieldset className="onboard-qprofile">
+              <legend>질문 설계 (선택)</legend>
+              <p className="hint">
+                전용 질문과 이름 넣은 질문을 이 방향으로 만듭니다. 전용 질문의 70% 이상이 핵심 주제를 다루고, 추천형 질문에 답이 될 조건을
+                담습니다. 비교 그룹이 함께 받는 공통 질문에는 쓰지 않습니다. 비워 두면 업종 · 지역으로만 만듭니다. 목록 칸은 쉼표로
+                나눠 적으세요.
+              </p>
+              <div className="onboard-grid">
+                <label className="field span2">
+                  <span>질문하는 사람</span>
+                  <input value={qpAudience} onChange={(e) => setQpAudience(e.target.value)} placeholder={qpPreset.audience} maxLength={120} />
+                </label>
+                <label className="field span2">
+                  <span>핵심 주제 (최대 8개)</span>
+                  <input value={qpFocus} onChange={(e) => setQpFocus(e.target.value)} placeholder={qpPreset.focusTopics} />
+                </label>
+                <label className="field">
+                  <span>답이 될 조건 — 이 브랜드가 실제로 갖춘 것만</span>
+                  <input value={qpConditions} onChange={(e) => setQpConditions(e.target.value)} placeholder={qpPreset.answerConditions} />
+                </label>
+                <label className="field">
+                  <span>빼는 주제</span>
+                  <input value={qpExcluded} onChange={(e) => setQpExcluded(e.target.value)} placeholder={qpPreset.excludedTopics} />
+                </label>
+              </div>
+              {addrLookupOn && (
+                <div className="onboard-qprofile-actions">
+                  <button type="button" onClick={suggestQuestionProfile} disabled={qpBusy || !brandName.trim() || !industry.trim()}>
+                    {qpBusy ? '추천받는 중…' : '홈페이지 · 사실로 추천받기'}
+                  </button>
+                  {!withUnnamed && <span className="hint">전용 질문을 끄면 이름 넣은 질문에만 씁니다.</span>}
+                </div>
+              )}
+              {qpMsg && <p className="hint">{qpMsg}</p>}
+            </fieldset>
           )}
           <div className="onboard-register-actions">
             {canRegister && !registered && (

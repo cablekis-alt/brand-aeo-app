@@ -1,6 +1,6 @@
 import demoScorecards from '../data/demo-scorecards.json'
 import { noteDataSource } from './dataSource'
-import type { Engine, MarketScope } from '../prompts/types'
+import type { Engine, MarketScope, QuestionProfile } from '../prompts/types'
 import type { WeeklyScorecard } from '../prompts/b8-report'
 import type { BaselineAdvice } from './cohortBaseline'
 import type { EeatAnalysis } from '../prompts/b6-eeat'
@@ -2157,6 +2157,57 @@ export function planProfileEdit(tenantId: string, input: ProfileInput): Promise<
 /** 저장 — 미리보기(previewKey)와 지금 계산이 다르면 서버가 409로 거절한다. */
 export function saveProfileEdit(tenantId: string, input: ProfileInput, previewKey: string): Promise<ProfileSaveResult> {
   return profileRequest(tenantId, '', 'PUT', { input, previewKey }, '기본 정보를 저장하지 못했습니다')
+}
+
+/** 질문 설계 칸의 상태(server/questionProfileEditor.ts QuestionProfileState). */
+export interface QuestionProfileState {
+  tenantId: string
+  brandName: string
+  profile: QuestionProfile | null
+  editable: boolean
+  reason: string | null
+  measuring: boolean
+  bankVersion: string
+  bankReady: boolean
+  own: { questionId: string; text: string; topic: string | null; stage: string | null; focus: boolean; excluded: string | null }[]
+  focusCount: number
+  focusMin: number
+}
+
+export interface RegeneratePlan {
+  key: string
+  bankVersion: string
+  nextVersion: string
+  replacements: { questionId: string; from: string; to: { text: string; topic: string | null; stage: string | null; focus: boolean } }[]
+  notes: string[]
+}
+
+async function questionProfileRequest<T>(tenantId: string, sub: string, method: string, body: unknown, failure: string): Promise<T> {
+  const res = await fetch(`/api/tenants/${encodeURIComponent(tenantId)}/question-profile${sub}`, {
+    method,
+    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  })
+  const json = (await res.json().catch(() => null)) as (T & { error?: string }) | null
+  if (!res.ok || !json) throw new Error(json?.error || `${failure} (HTTP ${res.status})`)
+  return json
+}
+
+export function loadQuestionProfile(tenantId: string): Promise<QuestionProfileState> {
+  return questionProfileRequest(tenantId, '', 'GET', undefined, '질문 설계를 불러오지 못했습니다')
+}
+
+/** 설계 정보만 저장 — 질문지는 그대로. 빈 값(null)이면 지운다. */
+export function saveQuestionProfile(tenantId: string, profile: QuestionProfile | null): Promise<{ ok: true; profile: QuestionProfile | null }> {
+  return questionProfileRequest(tenantId, '', 'PUT', { profile }, '질문 설계를 저장하지 못했습니다')
+}
+
+/** 고른 전용 질문의 새 문장 미리보기 — AI로 만든다(30초쯤). */
+export function planQuestionRegenerate(tenantId: string, questionIds: string[]): Promise<RegeneratePlan> {
+  return questionProfileRequest(tenantId, '/regenerate/plan', 'POST', { questionIds }, '새 질문을 만들지 못했습니다')
+}
+
+export function saveQuestionRegenerate(tenantId: string, key: string): Promise<{ ok: true; questionBankVersion: string; replaced: number; backupDir: string }> {
+  return questionProfileRequest(tenantId, '/regenerate', 'PUT', { key }, '새 질문을 저장하지 못했습니다')
 }
 
 /** 자사 사이트 주소 칸의 처음 상태(server/ownedDomainsEditor.ts OwnedDomainsState). */

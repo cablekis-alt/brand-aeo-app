@@ -1,4 +1,4 @@
-import { inferAddressViaSearch, inferAliases, inferBrandFields, inferBrandFromDomain, inferBrandFromName, inferCompetitors, inferMarketScope } from '../server/brandInference.js';
+import { inferAddressViaSearch, inferAliases, inferBrandFields, inferBrandFromDomain, inferBrandFromName, inferCompetitors, inferMarketScope, inferQuestionProfile } from '../server/brandInference.js';
 import { MARKET_SCOPES, type MarketScope } from '../src/prompts/types.js';
 import { canTriggerRemoteMeasure, triggerGithubInfer } from '../server/githubMeasure.js';
 import { markInferPending, readInferResult, slugFromDomain } from '../server/inferResults.js';
@@ -60,6 +60,28 @@ export default async function handler(req: JsonRequest, res: JsonResponse) {
         return;
       }
       sendJson(res, 200, await inferMarketScope(brandName, industry, str(body.text)));
+      return;
+    }
+    if (kind === 'question-profile') {
+      // 질문 설계 정보 추천(등록 화면 「질문 설계」). 데스크톱 server/index.ts와 같은 계약 — 실패하면 {profile: null}.
+      const brandName = str(body.brandName);
+      const industry = str(body.industry);
+      if (!brandName.trim() || !industry.trim()) {
+        sendJson(res, 400, { error: 'brandName, industry가 필요합니다.' });
+        return;
+      }
+      const facts = Array.isArray(body.facts) ? body.facts.filter((f): f is string => typeof f === 'string') : [];
+      const profile = await inferQuestionProfile({
+        brandName,
+        industry,
+        region: str(body.region),
+        marketScope: scopeOf(body.marketScope),
+        buyer: str(body.buyer),
+        domain: str(body.domain),
+        facts,
+        language: str(body.language),
+      });
+      sendJson(res, 200, { profile: profile ?? null });
       return;
     }
     if (kind === 'competitors-dispatch') {

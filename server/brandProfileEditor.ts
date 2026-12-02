@@ -596,7 +596,7 @@ function applyTarget(entry: TenantConfig, to: ProfileTarget, identity: boolean):
  * 새 질문지 버전을 옛 버전으로 덮는다(tenantRegistry.ts mergeRuntimeTenants). 이미 맞지 않던(stale) 목록은 되살리지 않는다.
  * measured는 그대로 둔다 — 바꾸면 「경쟁사 바뀜 · 다음 측정 대기」가 거짓으로 뜬다(competitorEditor.ts bankChosenByEdit).
  */
-function rebaseCompetitorOverride(tenantId: string, prev: TenantConfig, next: TenantConfig): Promise<void> {
+export function rebaseCompetitorOverride(tenantId: string, prev: TenantConfig, next: TenantConfig): Promise<void> {
   const oldFp = baseFingerprint(prev);
   const newFp = baseFingerprint(next);
   // 지문이 그대로면(별칭만 바꿈 — 지문에는 이름 · 별칭이 없다) 다시 적지 않는다. 다시 적으면 경쟁사 편집이 만든 질문지 값
