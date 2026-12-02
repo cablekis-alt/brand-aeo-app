@@ -1,4 +1,4 @@
-import type { BrandContext, Engine, FactGraphNode, QuestionLanguage } from '../src/prompts/types.js';
+import type { BrandContext, Engine, FactGraphNode, QuestionLanguage, QuestionProfile } from '../src/prompts/types.js';
 
 export interface TenantConfig extends BrandContext {
   tenantId: string;
@@ -33,6 +33,8 @@ export interface TenantConfig extends BrandContext {
   // 측정 질문 언어. 없으면 한국어. 'en'은 해외 환자 관점의 영어 질문 측정이다 — 한국어 측정과
   // 섞이지 않게 별도 테넌트로 두고, 지역 표기에 꼬리표를 붙여 코호트를 나눈다(예: "서울 강남 (영어 질문)").
   questionLanguage?: QuestionLanguage;
+  // 질문 설계 정보 — 전용 이름 없는 질문 · 이름 넣은 질문을 만들 때만 쓴다(src/prompts/types.ts QuestionProfile). 없으면 예전과 같다.
+  questionProfile?: QuestionProfile;
 }
 
 export interface RawCallRecord {

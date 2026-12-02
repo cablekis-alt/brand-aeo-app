@@ -76,6 +76,25 @@ export interface BrandContext {
   buyer?: string;
 }
 
+/**
+ * 질문 설계 정보 — 브랜드 전용 이름 없는 질문과 이름 넣은 질문을 만들 때만 쓴다. 코호트 공통 질문은 쓰지 않는다(같은 업종 · 지역의
+ * 브랜드가 함께 받는 시험지라 업종 · 지역만 준다 — buildCohortQuestionBankPrompt). 비거나 없으면 예전처럼 업종 · 지역 · 시장 범위로만 만든다.
+ *
+ * 왜 두나: 전용 질문을 업종 · 지역만 보고 만들자 브랜드가 답이 될 수 없는 질문이 나왔다(2026-12-01 동산병원 영어 v3: 난임 · 피부 등
+ * 26개에서 언급 0/78 → 「대구 · 암 · 로봇 · 외국인 · 검진」으로 손으로 바꾼 v4에서 19/78). 효과가 난 질문은 브랜드가 실제로 답이 되는
+ * 조건(지역 · 언어 · 서비스)을 담고 있었다.
+ */
+export interface QuestionProfile {
+  /** 질문하는 사람(예: "대구 · 경북으로 치료받으러 오는 해외 환자와 보호자"). 있으면 시장 범위의 기본 화자 대신 쓴다. */
+  audience?: string;
+  /** 전용 질문이 주로 다룰 서비스 · 상품(예: 암 치료, 로봇수술). 전용 질문의 70% 이상이 이 주제를 다룬다. */
+  focusTopics?: string[];
+  /** 이 브랜드가 실제로 답이 되는 조건(예: 대구 · 서울 밖, 러시아어 통역). 추천형 질문에 담는다. */
+  answerConditions?: string[];
+  /** 다루지 않는 주제(예: 난임, 피부 · 미용). 이 낱말이 든 전용 질문은 버린다. */
+  excludedTopics?: string[];
+}
+
 export interface FactGraphNode {
   id: string;
   type: 'price' | 'spec' | 'date' | 'certification' | 'location' | 'other';

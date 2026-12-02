@@ -1,4 +1,4 @@
-import { styleRule } from './b1-question-bank.js';
+import { englishAsker, styleRule } from './b1-question-bank.js';
 import type { CompetitorContext, PromptMessage, QuestionLanguage, QuestionSpec } from './types.js';
 
 /**
@@ -52,7 +52,7 @@ export function buildCompetitorRewritePrompt(req: CompetitorRewriteRequest): Pro
 6. 넣는 경쟁사에 대해 사실(위치 · 가격 · 시설 · 시술 등)을 지어내지 마라. 원래 질문이 빼는 경쟁사만의 특징을 짚었다면
    그 부분은 누구에게나 맞는 일반적인 표현으로 바꾼다.
 7. 한 줄짜리 질문 하나만 쓴다. 번호 · 목록 기호 · 따옴표 · 설명을 붙이지 마라.
-8. ${styleRule(req.language)}
+8. ${styleRule(req.language, englishAsker(req.industry))}
 ${
   req.topicNeedsRewrite
     ? `9. 원래 주제(topic)에 빼는 경쟁사 이름이 들어 있다. 새 질문의 주제를 한국어 명사구(24자 이내)로 다시 붙인다.

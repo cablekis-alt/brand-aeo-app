@@ -1,5 +1,131 @@
 import { isScoredAgnostic } from '../lib/questionScope.js';
-import type { MarketScope, PromptMessage, QuestionLanguage, QuestionSpec } from './types.js';
+import type { MarketScope, PromptMessage, QuestionLanguage, QuestionProfile, QuestionSpec } from './types.js';
+
+/** 질문 설계 정보 한도 — 프롬프트가 길어지지 않게, 화면에서 칩 몇 개로 고를 수 있는 만큼만. */
+const PROFILE_LIST_MAX = 8;
+const PROFILE_ITEM_MAX = 40;
+const PROFILE_AUDIENCE_MAX = 120;
+/** 전용 질문 가운데 핵심 주제를 다루는 최소 비율(2026-12-01 결정). */
+export const FOCUS_SHARE = 0.7;
+/** 추천형 가운데 「답이 될 조건」을 담는 질문의 최소 비율 — 전용 질문 수 기준. */
+const CONDITION_SHARE = 0.3;
+/** 사실 목록에서 프롬프트에 넘기는 최대 줄 수. */
+const PROFILE_FACTS_MAX = 15;
+
+/**
+ * 질문 설계 정보를 정리한다 — 낱말 앞뒤 공백 · 빈 칸 · 같은 낱말을 빼고 길이 · 개수를 자른다. 남는 것이 없으면 undefined
+ * (그 브랜드는 예전처럼 업종 · 지역 · 시장 범위로만 질문을 만든다).
+ */
+export function normalizeQuestionProfile(raw: unknown): QuestionProfile | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const list = (v: unknown): string[] => {
+    if (!Array.isArray(v)) return [];
+    const out: string[] = [];
+    for (const item of v) {
+      if (typeof item !== 'string') continue;
+      const t = item.replace(/\s+/g, ' ').trim().slice(0, PROFILE_ITEM_MAX);
+      if (t && !out.includes(t)) out.push(t);
+      if (out.length >= PROFILE_LIST_MAX) break;
+    }
+    return out;
+  };
+  const audience = typeof r.audience === 'string' ? r.audience.replace(/\s+/g, ' ').trim().slice(0, PROFILE_AUDIENCE_MAX) : '';
+  const focusTopics = list(r.focusTopics);
+  const answerConditions = list(r.answerConditions);
+  const excludedTopics = list(r.excludedTopics);
+  const profile: QuestionProfile = {
+    ...(audience ? { audience } : {}),
+    ...(focusTopics.length ? { focusTopics } : {}),
+    ...(answerConditions.length ? { answerConditions } : {}),
+    ...(excludedTopics.length ? { excludedTopics } : {}),
+  };
+  return Object.keys(profile).length ? profile : undefined;
+}
+
+/** 핵심 주제 질문 최소 개수 — 핵심 주제가 없으면 0. */
+export function focusQuota(count: number, profile: QuestionProfile | undefined): number {
+  return profile?.focusTopics?.length ? Math.ceil(count * FOCUS_SHARE) : 0;
+}
+
+/** 「답이 될 조건」을 담는 추천형 최소 개수 — 조건이 없으면 0. 추천형 하한보다 많을 수 없다. */
+export function conditionQuota(count: number, recommendMin: number, profile: QuestionProfile | undefined): number {
+  return profile?.answerConditions?.length ? Math.min(recommendMin, Math.ceil(count * CONDITION_SHARE)) : 0;
+}
+
+const profileKey = (s: string) => s.normalize('NFC').replace(/[\s·・,/]+/g, '').toLowerCase();
+
+/** 질문이 핵심 주제를 다루는가 — 주제(topic) 이름이나 문장에 핵심 주제 낱말이 들어 있으면. */
+export function coversFocus(q: { text: string; topic?: string }, profile: QuestionProfile | undefined): boolean {
+  const topics = (profile?.focusTopics ?? []).map(profileKey).filter((t) => t.length > 1);
+  if (!topics.length) return false;
+  const topic = profileKey(q.topic ?? '');
+  const text = profileKey(q.text);
+  return topics.some((t) => topic.includes(t) || text.includes(t));
+}
+
+/** 질문에 든 빼는 주제(첫 하나) — 주제 이름이나 문장에 그 낱말이 있으면. 한 글자 낱말은 보지 않는다. */
+export function excludedTopicIn(q: { text: string; topic?: string }, profile: QuestionProfile | undefined): string | null {
+  const topic = profileKey(q.topic ?? '');
+  const text = profileKey(q.text);
+  for (const ex of profile?.excludedTopics ?? []) {
+    const key = profileKey(ex);
+    if (key.length > 1 && (topic.includes(key) || text.includes(key))) return ex;
+  }
+  return null;
+}
+
+/**
+ * 영어 질문을 입력하는 사람. 전에는 업종과 상관없이 「한국에서 시술 · 수술을 알아보는 외국인 환자」로 고정이라 의료가 아닌 업종도
+ * 환자처럼 물었다. 질문하는 사람이 정해져 있으면 그것을, 아니면 의료 업종은 예전 문구를, 그 밖은 업종 이름으로 쓴다.
+ * 의료 업종 낱말은 src/lib/answerEvidence.ts MEDICAL_INDUSTRY와 같다(그 파일은 화면 쪽이라 서버 프롬프트에서 import하지 않는다).
+ */
+export function englishAsker(industry: string, audience?: string): string {
+  if (audience?.trim()) return audience.trim();
+  if (/성형|치과|병원|의원|피부과|한의원|클리닉|의료|안과|산부인과/.test(industry)) return '한국에서 시술·수술을 알아보는 외국인 환자';
+  return `한국에서 ${industry} 서비스를 알아보는 외국인(해외 거주자 · 방문객)`;
+}
+
+/**
+ * 질문 설계 정보 줄 — 전용 이름 없는 질문(B1-실증 프롬프트) · 이름 넣은 질문(B1-브랜드 프롬프트)의 사용자 메시지 뒤에 붙인다.
+ * 설계 정보도 사실도 없으면 빈 문자열(프롬프트가 예전과 같다).
+ */
+function profileBlock(
+  profile: QuestionProfile | undefined,
+  facts: string[] | undefined,
+  opts: { focusMin: number; conditionMin: number },
+): string {
+  const lines: string[] = [];
+  if (profile?.audience) lines.push(`- 질문하는 사람: ${profile.audience}`);
+  if (profile?.focusTopics?.length) {
+    lines.push(
+      `- 핵심 주제: ${profile.focusTopics.join(', ')}` +
+        (opts.focusMin > 0
+          ? `\n  → 최소 ${opts.focusMin}개는 핵심 주제를 다루고, 그 질문의 topic은 핵심 주제 이름을 그대로 쓴다.`
+          : '\n  → 질문은 핵심 주제를 위주로 다루고, topic은 핵심 주제 이름을 그대로 쓴다.'),
+    );
+  }
+  if (profile?.answerConditions?.length) {
+    lines.push(
+      `- 답이 될 조건(이 브랜드가 실제로 답이 되는 상황): ${profile.answerConditions.join(', ')}` +
+        (opts.conditionMin > 0
+          ? `\n  → 추천형 질문 가운데 최소 ${opts.conditionMin}개는 이 조건 가운데 하나를 질문에 자연스럽게 담는다(조건을 단 실제 사람의 질문처럼).`
+          : '\n  → 이 조건을 질문에 자연스럽게 담는다.'),
+    );
+  }
+  if (profile?.excludedTopics?.length) {
+    lines.push(`- 빼는 주제: ${profile.excludedTopics.join(', ')} → 이 주제는 다루지 마라.`);
+  }
+  const shown = (facts ?? []).map((f) => f.replace(/\s+/g, ' ').trim().slice(0, 120)).filter(Boolean).slice(0, PROFILE_FACTS_MAX);
+  if (shown.length) {
+    lines.push(`- 참고 사실(이 브랜드가 실제로 하는 일 — 질문 소재로만 쓰고 상호 · 고유 상품명은 넣지 마라):\n${shown.map((f) => `  · ${f}`).join('\n')}`);
+  }
+  if (!lines.length) return '';
+  return `
+
+질문 설계 정보(이 브랜드 쪽에서 정한 방향 — 위 규칙이 먼저다):
+${lines.join('\n')}`;
+}
 
 /**
  * 질문 문체 규칙 — 언어에 따라 이것만 바뀐다(나머지 규칙·스키마는 같다).
@@ -60,9 +186,16 @@ function scopeLines(scope: MarketScope | undefined, guide: ScopeGuide): string {
 질문하는 사람: ${guide.persona}`;
 }
 
-export function styleRule(language: QuestionLanguage | undefined): string {
+/** 질문 설계 정보에 질문하는 사람이 있으면 시장 범위의 기본 화자 대신 쓴다(전용 · 이름 넣은 질문만 — 공통 질문은 부르지 않는다). */
+function withAudience(guide: ScopeGuide, profile: QuestionProfile | undefined): ScopeGuide {
+  const who = profile?.audience?.trim();
+  return who ? { ...guide, persona: who } : guide;
+}
+
+/** asker는 영어 질문을 입력하는 사람(englishAsker) — 한국어 질문에는 쓰지 않는다. */
+export function styleRule(language: QuestionLanguage | undefined, asker: string): string {
   if (language === 'en') {
-    return `질문 text는 반드시 영어로 쓴다. 한국에서 시술·수술을 알아보는 외국인 환자가 ChatGPT 같은 AI에 실제로 입력할 법한
+    return `질문 text는 반드시 영어로 쓴다. ${asker}가 ChatGPT 같은 AI에 실제로 입력할 법한
    자연스러운 구어체 영어로 작성한다(설문 문항 같은 딱딱한 문체 금지). 위 예시는 의도만 참고하고 영어로 바꿔 쓴다.
    지역은 영어 지명으로 쓴다(예: 서울 강남 → Gangnam, Seoul). 지역 표기 뒤 괄호 꼬리표는 측정 구분용이니 질문에 넣지 마라.
    topic만은 한국어 명사구로 둔다.`;
@@ -169,7 +302,7 @@ category-agnostic = 브랜드명(${brandName})도, 어떤 경쟁사명도, 특�
    troubleshooting-review(후기/문제해결), local-regional(지역 특화)로 고르게 분배한다.
    — brand-direct/comparison에는 브랜드명이나 경쟁사명이 들어가도 된다.
 2. category-agnostic 질문에는 어떤 상호·브랜드명도 절대 넣지 마라(containsBrandName=false).
-3. ${styleRule(req.language)}
+3. ${styleRule(req.language, englishAsker(industry))}
 4. 특정 브랜드에 유리하거나 불리하게 유도하는 질문(답을 암시하는 질문)은 금지한다.
 5. 같은 의도의 질문을 표현만 바꿔 중복 생성하지 않는다 (의도 다양성 확보).
 6. 출력 전에 category가 "category-agnostic"인 원소가 정확히 ${agnosticCount}개인지 직접 세어 확인하라.
@@ -316,7 +449,7 @@ export function buildCohortQuestionBankPrompt(req: CohortQuestionBankRequest): P
 3. 특정 브랜드의 주력 상품·강점 쪽으로 치우치지 마라. ${guide.topicRule || '이 업종의 소비자가 흔히 묻는 주제를 고르게 다룬다.'}${guide.regionRule ? `\n   ${guide.regionRule}` : ''}
 
 그 밖의 규칙:
-4. ${styleRule(req.language)}
+4. ${styleRule(req.language, englishAsker(industry))}
 5. 특정 브랜드에 유리하거나 불리하게 유도하는 질문(답을 암시하는 질문)은 금지한다.
 6. 같은 의도의 질문을 표현만 바꿔 중복 생성하지 않는다 (의도 다양성 확보).
 7. 각 질문에 구매 여정 단계 stage를 하나 매긴다 — learn(탐색: 기준·개념을 묻는다),
@@ -360,6 +493,10 @@ export interface BrandQuestionBankRequest {
   /** 없으면 지역형. */
   marketScope?: MarketScope;
   buyer?: string;
+  /** 질문 설계 정보 — 이름 넣은 질문도 핵심 주제 위주로 · 빼는 주제 없이. 없으면 예전과 같다. */
+  profile?: QuestionProfile;
+  /** 사실 목록(「claim: value」) — 질문 소재. */
+  facts?: string[];
 }
 
 /**
@@ -368,7 +505,7 @@ export interface BrandQuestionBankRequest {
  */
 export function buildBrandQuestionBankPrompt(req: BrandQuestionBankRequest): PromptMessage {
   const { industry, region, brandName, competitorNames, count, version } = req;
-  const guide = scopeGuide(req.marketScope, industry, region, req.buyer);
+  const guide = withAudience(scopeGuide(req.marketScope, industry, region, req.buyer), req.profile);
   // 지역형만 지역 특화 질문을 만든다. 전국형 · B2B형은 그 몫을 다른 질문 종류에 나눠 담는다 — 새 질문 종류를
   // 만들지 않아 집계 · 보고서는 그대로다.
   const distribution =
@@ -392,7 +529,7 @@ export function buildBrandQuestionBankPrompt(req: BrandQuestionBankRequest): Pro
 3. 모든 질문에 측정 대상 브랜드명(${brandName})이 들어간다(containsBrandName=true). comparison에는 경쟁사명이 함께 들어가도 된다.
 
 그 밖의 규칙:
-4. ${styleRule(req.language)}
+4. ${styleRule(req.language, englishAsker(industry, req.profile?.audience))}
 5. 특정 브랜드에 유리하거나 불리하게 유도하는 질문(답을 암시하는 질문)은 금지한다.
 6. 같은 의도의 질문을 표현만 바꿔 중복 생성하지 않는다.
 7. 각 질문에 구매 여정 단계 stage를 하나 매긴다 — learn / consider / decide(정의는 문장의 의도로 판단).
@@ -414,7 +551,7 @@ JSON 스키마 (배열의 각 원소):
 측정 대상 브랜드: ${brandName}
 주요 경쟁사: ${competitorNames.join(', ')}
 버저닝 태그: ${version}
-${req.previousVersionDiffNote ? `이전 시도 참고사항: ${req.previousVersionDiffNote}` : ''}
+${req.previousVersionDiffNote ? `이전 시도 참고사항: ${req.previousVersionDiffNote}` : ''}${profileBlock(req.profile, req.facts, { focusMin: 0, conditionMin: 0 })}
 
 위 조건에 맞는 브랜드 전용 질문 ${count}개를 생성하라.`;
 
@@ -438,6 +575,14 @@ export interface ProbeQuestionRequest {
   recommendMin: number;
   /** 있으면 바꿔 쓰기 — 이 실증 질문들을 의도는 그대로 두고 다른 일상 표현으로 하나씩 다시 쓴다(홀드아웃). */
   paraphrase?: { questionId: string; text: string }[];
+  /** 질문 설계 정보 — 브랜드 전용 이름 없는 질문을 만들 때(generateBrandUnnamedQuestions). 실증 질문 흐름은 넘기지 않는다. */
+  profile?: QuestionProfile;
+  /** 사실 목록(「claim: value」) — 질문 소재. */
+  facts?: string[];
+  /** 핵심 주제 질문 최소 개수(이번 요청분). */
+  focusMin?: number;
+  /** 「답이 될 조건」을 담는 추천형 최소 개수(이번 요청분). */
+  conditionMin?: number;
 }
 
 /**
@@ -453,7 +598,7 @@ export interface ProbeQuestionRequest {
  */
 export function buildProbeQuestionPrompt(req: ProbeQuestionRequest): PromptMessage {
   const { industry, region, bannedNames, existingTexts } = req;
-  const guide = scopeGuide(req.marketScope, industry, region, req.buyer);
+  const guide = withAudience(scopeGuide(req.marketScope, industry, region, req.buyer), req.profile);
   const banned = bannedNames.join(', ') || '(없음)';
   const existing = existingTexts.map((t) => `- ${t}`).join('\n') || '(없음)';
 
@@ -470,7 +615,7 @@ ${guide.persona}가 AI 검색·비서 서비스에 입력한 질문을, **의도
 4. 어떤 상호·브랜드명·업체명도 넣지 마라. 특히 아래 이름은 절대 넣지 마라:
    ${banned}
 5. 아래 "이미 있는 질문"과 같은 문장을 만들지 마라.
-6. ${styleRule(req.language)}
+6. ${styleRule(req.language, englishAsker(industry, req.profile?.audience))}
 7. 출력은 아래 JSON 스키마를 따르는 배열만 반환한다. 설명, 마크다운, 코드블록 금지.
 
 JSON 스키마 (배열의 각 원소):
@@ -506,8 +651,8 @@ ${existing}`;
 4. 아래 "이미 있는 질문"과 **같은 의도를 다시 만들지 마라**. 표현만 바꾼 중복 금지.
 
 그 밖의 규칙:
-5. ${guide.topicRule || '이 업종의 소비자가 흔히 묻는 주제를 고르게 다룬다.'}${guide.regionRule ? `\n   ${guide.regionRule}` : ''}
-6. ${styleRule(req.language)}
+5. ${req.profile?.focusTopics?.length ? `주제는 아래 「질문 설계 정보」의 핵심 주제를 위주로 한다.${guide.topicRule ? ` ${guide.topicRule}` : ''}` : guide.topicRule || '이 업종의 소비자가 흔히 묻는 주제를 고르게 다룬다.'}${guide.regionRule ? `\n   ${guide.regionRule}` : ''}
+6. ${styleRule(req.language, englishAsker(industry, req.profile?.audience))}
 7. 특정 브랜드에 유리하거나 불리하게 유도하는 질문(답을 암시하는 질문)은 금지한다.
 8. 추천형이 아닌 질문은 kind "info"다 — 기준·시세·절차를 묻는 learn(탐색)이나 선택 직전에 확인하는 decide(결정).
    stage는 문장의 의도로 매긴다 — learn(탐색) / consider(비교: 후보를 고르거나 비교) / decide(결정).
@@ -525,7 +670,7 @@ JSON 스키마 (배열의 각 원소):
   const user = `업종: ${industry}
 지역: ${region}${scopeLines(req.marketScope, guide)}
 만들 개수: ${count}
-추천형 최소: ${recommendMin}
+추천형 최소: ${recommendMin}${profileBlock(req.profile, req.facts, { focusMin: req.focusMin ?? 0, conditionMin: req.conditionMin ?? 0 })}
 
 이미 있는 질문(같은 의도 금지):
 ${existing}`;

@@ -15,7 +15,7 @@ import { overrideApplies, readCompetitorOverride } from './tenantCompetitorsStor
 import type { ResultStore } from './store.js';
 import type { TenantConfig } from './types.js';
 import type { Engine } from '../src/prompts/types.js';
-import { BRAND_UNNAMED_MAX } from '../src/prompts/b1-question-bank.js';
+import { BRAND_UNNAMED_MAX, normalizeQuestionProfile } from '../src/prompts/b1-question-bank.js';
 import { sameCohort, sharesSite } from '../src/lib/brandVariant.js';
 
 const BASE_TENANTS = rawTenants as TenantConfig[];
@@ -138,6 +138,8 @@ export function normalizeTenantDraft(raw: unknown): TenantConfig {
       return { name, aliases, domains };
     })
     .filter((competitor) => competitor.name && !competitor.domains.some((domain) => owned.has(domain)));
+  // 질문 설계 정보 — 빈 칸만 있으면 적지 않는다(없으면 예전처럼 업종 · 지역 · 시장 범위로만 질문을 만든다).
+  const questionProfile = normalizeQuestionProfile(d.questionProfile);
 
   return {
     tenantId: d.tenantId!,
@@ -183,6 +185,7 @@ export function normalizeTenantDraft(raw: unknown): TenantConfig {
     // 시장 범위 — 지역형이 기본이라 값이 없거나 모르면 적지 않는다. 구매자는 B2B형에서만 남긴다.
     ...(d.marketScope === 'national' || d.marketScope === 'b2b' ? { marketScope: d.marketScope } : {}),
     ...(d.marketScope === 'b2b' && typeof d.buyer === 'string' && d.buyer.trim() ? { buyer: d.buyer.trim().slice(0, 120) } : {}),
+    ...(questionProfile ? { questionProfile } : {}),
   };
 }
 

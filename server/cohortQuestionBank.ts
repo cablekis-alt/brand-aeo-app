@@ -103,6 +103,13 @@ function cohortNames(tenant: TenantConfig): string[] {
 
 const pad3 = (n: number) => String(n).padStart(3, '0');
 
+/** 사실 목록을 프롬프트 줄로(「claim: value」). 값이 빈 줄은 뺀다. */
+export function factLines(tenant: Pick<TenantConfig, 'factGraph'>): string[] {
+  return (tenant.factGraph ?? [])
+    .filter((f) => f.value?.trim())
+    .map((f) => (f.claim?.trim() ? `${f.claim.trim()}: ${f.value.trim()}` : f.value.trim()));
+}
+
 async function generateCohortBank(tenant: TenantConfig, key: string, version: string): Promise<CohortQuestionBank> {
   const judge = getJudgeClient();
   const count = agnosticQuota(tenant.questionBankSize);
@@ -270,6 +277,8 @@ export async function ensureComposedQuestionBank(
       }));
     }
   }
+  // 등록 때 고른 사실 — 전용 · 이름 넣은 질문의 소재(공통 질문에는 넘기지 않는다: 같은 시험지).
+  const facts = factLines(tenant);
   let note: string | undefined;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS && count > 0 && brandQuestions.length < count; attempt += 1) {
     const result = await judge.call(
@@ -284,6 +293,8 @@ export async function ensureComposedQuestionBank(
         language: tenant.questionLanguage,
         marketScope: tenant.marketScope,
         buyer: tenant.buyer,
+        ...(tenant.questionProfile ? { profile: tenant.questionProfile } : {}),
+        ...(facts.length ? { facts } : {}),
       }),
     );
     const parsed = parseJsonLoose<Array<Partial<QuestionSpec>>>(result.text);
@@ -342,6 +353,8 @@ export async function ensureComposedQuestionBank(
           recommendMin: Math.min(recommendLeft, missing),
           version: tenant.questionBankVersion,
           call: async (prompt) => (await judge.call(prompt)).text,
+          ...(tenant.questionProfile ? { profile: tenant.questionProfile } : {}),
+          ...(facts.length ? { facts } : {}),
         })
       : [];
   const unnamedQuestions = renumberUnnamed([...carried, ...fresh], tenant);

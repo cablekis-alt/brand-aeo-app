@@ -1,8 +1,8 @@
 import { access, copyFile, mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isProbe } from '../src/lib/questionScope.js';
-import { buildProbeQuestionPrompt } from '../src/prompts/b1-question-bank.js';
-import type { MarketScope, PromptMessage, QuestionLanguage, QuestionSpec } from '../src/prompts/types.js';
+import { buildProbeQuestionPrompt, conditionQuota, coversFocus, excludedTopicIn, focusQuota } from '../src/prompts/b1-question-bank.js';
+import type { MarketScope, PromptMessage, QuestionLanguage, QuestionProfile, QuestionSpec } from '../src/prompts/types.js';
 import { cohortRankingEntities } from './cohortEntities.js';
 import { parseJsonLoose } from './jsonParse.js';
 import { writeJsonAtomic } from './tenantWriteQueue.js';
@@ -543,6 +543,39 @@ export interface BrandUnnamedRequest {
   /** 판정 엔진 호출 — 응답 원문을 돌려준다. 검사에서는 정해진 답으로 바꾼다. */
   call: (prompt: PromptMessage) => Promise<string>;
   maxAttempts?: number;
+  /** 질문 설계 정보 — 있으면 핵심 주제 70% 이상 · 빼는 주제 금지 · 답이 될 조건을 담은 추천형(src/prompts/types.ts QuestionProfile). */
+  profile?: QuestionProfile;
+  /** 사실 목록(「claim: value」) — 질문 소재로 프롬프트에 넘긴다. */
+  facts?: string[];
+}
+
+/**
+ * 요청한 개수만 남긴다 — limitCandidates와 같되 핵심 주제 질문도 하한만큼 먼저 고른다. 추천형 하한 → 핵심 주제 하한(이미 고른
+ * 추천형 가운데 핵심 주제인 것도 센다) → 남은 자리를 원래 순서대로. 남긴 것은 원래 순서 그대로다.
+ */
+export function limitWithFocus(
+  accepted: ProbeCandidate[],
+  limit: number,
+  recommendMin: number,
+  focusMin: number,
+  isFocus: (c: ProbeCandidate) => boolean,
+): ProbeCandidate[] {
+  const keep = new Set<number>();
+  const recommendQuota = Math.min(limit, recommendMin);
+  accepted.forEach((c, i) => {
+    if (keep.size < recommendQuota && isRecommendCandidate(c)) keep.add(i);
+  });
+  let focus = [...keep].filter((i) => isFocus(accepted[i]!)).length;
+  accepted.forEach((c, i) => {
+    if (focus < focusMin && keep.size < limit && !keep.has(i) && isFocus(c)) {
+      keep.add(i);
+      focus += 1;
+    }
+  });
+  accepted.forEach((_, i) => {
+    if (keep.size < limit) keep.add(i);
+  });
+  return accepted.filter((_, i) => keep.has(i));
 }
 
 /**
@@ -556,9 +589,13 @@ export async function generateBrandUnnamedQuestions(req: BrandUnnamedRequest): P
   const maxAttempts = req.maxAttempts ?? 3;
   const accepted: ProbeCandidate[] = [];
   const reasons: string[] = [];
+  const isFocus = (c: ProbeCandidate) => coversFocus(c, req.profile);
+  const focusMin = focusQuota(req.count, req.profile);
+  const conditionMin = conditionQuota(req.count, req.recommendMin, req.profile);
   for (let attempt = 1; attempt <= maxAttempts && accepted.length < req.count; attempt += 1) {
     const remaining = req.count - accepted.length;
     const recommendLeft = Math.max(0, req.recommendMin - accepted.filter(isRecommendCandidate).length);
+    const focusLeft = Math.min(remaining, Math.max(0, focusMin - accepted.filter(isFocus).length));
     const prompt = buildProbeQuestionPrompt({
       industry: req.industry,
       region: req.region,
@@ -569,19 +606,28 @@ export async function generateBrandUnnamedQuestions(req: BrandUnnamedRequest): P
       existingTexts: [...req.cohortTexts, ...accepted.map((c) => c.text)],
       count: remaining,
       recommendMin: Math.min(recommendLeft, remaining),
+      ...(req.profile ? { profile: req.profile, focusMin: focusLeft, conditionMin: attempt === 1 ? conditionMin : 0 } : {}),
+      ...(req.facts?.length ? { facts: req.facts } : {}),
     });
     const rows = parseJsonLoose<unknown>(await req.call(prompt));
     const parsed = parseProbeRows(rows);
-    const filtered = filterCandidates(parsed.candidates, {
+    // 빼는 주제가 든 후보는 이름 · 중복 거르기 전에 버린다(이유를 남긴다).
+    const excluded: ProbeRejection[] = [];
+    const allowed = parsed.candidates.filter((c) => {
+      const hit = excludedTopicIn(c, req.profile);
+      if (hit) excluded.push({ text: c.text, reason: `빼는 주제: ${hit}` });
+      return !hit;
+    });
+    const filtered = filterCandidates(allowed, {
       banned: req.banned,
       existingTexts: accepted.map((c) => c.text),
       cohortTexts: req.cohortTexts,
       probeIds: new Set(),
       paraphrased: new Set(),
     });
-    const { kept } = limitCandidates(filtered.accepted, remaining, Math.min(recommendLeft, remaining));
+    const kept = limitWithFocus(filtered.accepted, remaining, Math.min(recommendLeft, remaining), focusLeft, isFocus);
     accepted.push(...kept);
-    reasons.push(...[...parsed.rejected, ...filtered.rejected].map((r) => `${r.reason} — ${r.text}`));
+    reasons.push(...[...parsed.rejected, ...excluded, ...filtered.rejected].map((r) => `${r.reason} — ${r.text}`));
     if (accepted.length < req.count) {
       console.warn(`[B1-전용] 이름 없는 전용 질문 ${accepted.length}/${req.count} — 다시 묻기 (${attempt}/${maxAttempts})`);
     }
@@ -595,6 +641,10 @@ export async function generateBrandUnnamedQuestions(req: BrandUnnamedRequest): P
   const recommend = accepted.filter(isRecommendCandidate).length;
   if (recommend < req.recommendMin) {
     console.warn(`[B1-전용] 추천형 ${recommend}개 — 하한 ${req.recommendMin}개 미달(질문지는 그대로 씀)`);
+  }
+  const focus = accepted.filter(isFocus).length;
+  if (focus < focusMin) {
+    console.warn(`[B1-전용] 핵심 주제 질문 ${focus}개 — 하한 ${focusMin}개 미달(질문지는 그대로 씀)`);
   }
   const ids = nextProbeIds({ version: req.version, questions: [] }, accepted.length);
   return accepted.map((c, i) => ({
