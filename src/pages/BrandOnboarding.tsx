@@ -123,7 +123,16 @@ interface TenantDraft {
   buyer?: string
   /** 질문 설계 정보 — 칸이 모두 비면 보내지 않는다(서버가 정리 · 자르기를 한다, normalizeQuestionProfile). */
   questionProfile?: QuestionProfile
+  /** 영어 질문 측정이면 'en' — 한국어(기본)는 보내지 않는다. */
+  questionLanguage?: 'en'
 }
+
+/**
+ * 영어 질문 측정 브랜드의 지역 꼬리표 · id 꼬리 — 한국어 측정과 비교 그룹 · 기록을 나눈다(서버 cohortPlan.ts는 경쟁사 id에 -en을 붙이고,
+ * lib/brandVariant.ts는 이 꼬리표로 언어를 읽는다). 2026-12-01 동산병원 영어 브랜드는 설정을 손으로 넣었다 — 등록 화면에서 고르게 한다.
+ */
+const EN_REGION_TAG = ' (영어 질문)'
+const EN_ID_SUFFIX = '-en'
 
 /** 시장 범위 카드 — 브랜드 추가 화면의 선택지(상용화 UI 7차 시안). */
 const SCOPE_OPTIONS: { id: MarketScope; title: string; desc: string; examples: string }[] = [
@@ -211,6 +220,12 @@ function findContactUrl(html: string, baseUrl: string): string | null {
 
 
 /** "강남언니, gangnamunni.com" 형식 줄들을 경쟁사 배열로. */
+/**
+ * 함께 측정하는 경쟁사 수 — server/cohortPlan.ts MAX_AUTO_COHORT와 같다(그 모듈은 서버 쪽이라 화면에서 import하지 않는다). 목록은 더 넣을 수
+ * 있지만 6번째부터는 「대기」로 측정하지 않는다 — 등록 화면이 이를 말하지 않아 자동 추천이 11곳을 채운 일이 있었다(2026-12-02).
+ */
+const COMPETITOR_MEASURED_MAX = 5
+
 function parseCompetitors(raw: string): CompetitorDraft[] {
   return raw
     .split('\n')
@@ -327,6 +342,8 @@ export default function BrandOnboarding() {
   const [competitorsRaw, setCompetitorsRaw] = useState('')
   // 시장 범위 — 업종을 안 뒤 추론하고(kind=scope), 사람이 고르면 그 뒤로는 추론이 덮어쓰지 않는다.
   const [marketScope, setMarketScope] = useState<MarketScope>('local')
+  // 질문 언어 — 영어면 해외 고객이 영어로 묻는 질문으로 잰다(지역 꼬리표 · id 꼬리로 한국어 측정과 나눈다).
+  const [questionLanguage, setQuestionLanguage] = useState<'ko' | 'en'>('ko')
   const [buyer, setBuyer] = useState('')
   const [scopeTouched, setScopeTouched] = useState(false)
   const [scopeInferred, setScopeInferred] = useState<MarketScope | null>(null)
@@ -783,8 +800,14 @@ export default function BrandOnboarding() {
   ) {
     if (!name || !industryVal) return
     if (skipIfFilled && competitorsRaw.trim()) return
+    // 처음 채울 때도 함께 측정하는 수까지만 — 6번째부터는 측정하지 않는 「대기」가 된다.
     const fill = (list: { name: string; domain?: string }[]) =>
-      setCompetitorsRaw(list.map((c) => (c.domain ? `${c.name}, ${c.domain}` : c.name)).join('\n'))
+      setCompetitorsRaw(
+        list
+          .slice(0, COMPETITOR_MEASURED_MAX)
+          .map((c) => (c.domain ? `${c.name}, ${c.domain}` : c.name))
+          .join('\n'),
+      )
     if (addrLookupOn) {
       // 로컬 — 그라운딩 추론이 동기로 동작한다.
       try {
@@ -911,6 +934,7 @@ export default function BrandOnboarding() {
     setCompetitorsRaw('')
     setCompMsg(null)
     setMarketScope('local')
+    setQuestionLanguage('ko')
     setBuyer('')
     setScopeTouched(false)
     setScopeInferred(null)
@@ -1001,6 +1025,10 @@ export default function BrandOnboarding() {
   }
 
   const effectiveRegion = marketScope === 'local' ? region.trim() : NATIONAL_REGION
+  // 경쟁사 칸의 줄 수 — 함께 측정은 앞 5곳까지(6번째부터는 대기).
+  const compLines = parseCompetitors(competitorsRaw)
+  const compCount = compLines.length
+  const compOverflow = compLines.slice(COMPETITOR_MEASURED_MAX).map((c) => c.name)
   const questionProfile: QuestionProfile | undefined = (() => {
     const p: QuestionProfile = {
       ...(qpAudience.trim() ? { audience: qpAudience.trim() } : {}),
@@ -1029,6 +1057,7 @@ export default function BrandOnboarding() {
           buyer,
           domain,
           facts: picked.map((f) => `${f.claim}: ${f.value}`),
+          ...(questionLanguage === 'en' ? { language: 'en' } : {}),
         }),
       })
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
@@ -1049,8 +1078,9 @@ export default function BrandOnboarding() {
       setQpBusy(false)
     }
   }
+  const english = questionLanguage === 'en'
   const tenant: TenantDraft = {
-    tenantId: makeTenantId(domain, brandName),
+    tenantId: makeTenantId(domain, brandName) + (english ? EN_ID_SUFFIX : ''),
     brandName: brandName.trim(),
     // 브랜드명은 항상 첫 별칭. 추론·직접 입력분을 뒤에 붙인다(중복 제거는 sanitize가 한다).
     aliases: brandName.trim()
@@ -1058,8 +1088,9 @@ export default function BrandOnboarding() {
       : [],
     ownedDomains: domain ? [domain] : [],
     industry: industry.trim(),
-    // 전국형 · B2B형은 지역이 「국내」다 — 본사 주소의 시 · 구는 주소(팩트)로만 남는다.
-    region: effectiveRegion,
+    // 전국형 · B2B형은 지역이 「국내」다 — 본사 주소의 시 · 구는 주소(팩트)로만 남는다. 영어 질문이면 꼬리표로 비교 그룹을 나눈다.
+    region: effectiveRegion ? effectiveRegion + (english ? EN_REGION_TAG : '') : '',
+    ...(english ? { questionLanguage: 'en' as const } : {}),
     ...(marketScope !== 'local' ? { marketScope } : {}),
     ...(marketScope === 'b2b' && buyer.trim() ? { buyer: buyer.trim() } : {}),
     // 5단계에서 고른 엔진. 데스크톱이 아니면 키를 알 수 없어 4개 그대로 두고, 측정 때
@@ -1162,12 +1193,23 @@ export default function BrandOnboarding() {
           .map((l) => l.split(',')[0]?.trim())
           .filter(Boolean),
       )
-      const added = list.filter((c) => c.name && !existing.has(c.name))
+      // 함께 측정하는 수(5곳)까지만 더한다 — 넘치는 추천은 넣지 않고 이름만 알린다(넣으면 측정하지 않는 「대기」가 된다).
+      const fresh = list.filter((c) => c.name && !existing.has(c.name))
+      const room = Math.max(0, COMPETITOR_MEASURED_MAX - existing.size)
+      const added = fresh.slice(0, room)
+      const skipped = fresh.slice(room)
       const lines = added.map((c) => (c.domain ? `${c.name}, ${c.domain}` : c.name))
-      setCompetitorsRaw((prev) => [prev.trim(), ...lines].filter(Boolean).join('\n'))
+      if (lines.length) setCompetitorsRaw((prev) => [prev.trim(), ...lines].filter(Boolean).join('\n'))
       const noDomain = added.filter((c) => !c.domain).length
+      const skippedNames = skipped.map((c) => c.name).join(', ')
       setCompMsg(
-        `✓ ${added.length}곳 추가${noDomain ? ` — 도메인 미확인 ${noDomain}곳은 이름만 넣었으니 확인·보완하세요` : ''}. 경쟁사는 직접 검토를 권합니다.`,
+        added.length === 0
+          ? `이미 ${COMPETITOR_MEASURED_MAX}곳이 있어 추천을 더하지 않았습니다.${skipped.length ? ` 추천: ${skippedNames}.` : ''}`
+          : `✓ ${added.length}곳 추가${noDomain ? ` — 도메인 미확인 ${noDomain}곳은 이름만 넣었으니 확인·보완하세요` : ''}.` +
+              (skipped.length
+                ? ` 함께 측정은 ${COMPETITOR_MEASURED_MAX}곳까지라 ${skipped.length}곳은 넣지 않았습니다: ${skippedNames}. 바꾸려면 위 줄을 지우고 직접 적으세요.`
+                : '') +
+              ' 경쟁사는 직접 검토를 권합니다.',
       )
     } catch (err) {
       setCompMsg(`✗ ${err instanceof Error ? err.message : '추천 실패'}`)
@@ -1523,6 +1565,33 @@ export default function BrandOnboarding() {
               </span>
             )}
           </fieldset>
+          <fieldset className="field span2 scope-pick">
+            <legend>
+              질문 언어 <span className="hint">AI에게 어떤 말로 물을까요?</span>
+            </legend>
+            <div className="lang-pick" role="radiogroup" aria-label="질문 언어">
+              {(
+                [
+                  ['ko', '한국어', '국내 고객이 한국어로 묻는 질문'],
+                  ['en', '영어', '해외 고객(외국인 환자 · 관광객 등)이 영어로 묻는 질문'],
+                ] as const
+              ).map(([id, title, desc]) => (
+                <label key={id} className={`lang-option${questionLanguage === id ? ' on' : ''}`}>
+                  <input type="radio" name="question-language" checked={questionLanguage === id} onChange={() => setQuestionLanguage(id)} />
+                  <span>
+                    <b>{title}</b> <span className="hint">{desc}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            {questionLanguage === 'en' && (
+              <span className="hint">
+                영어로 재는 브랜드는 한국어 측정과 따로 비교합니다 — 지역 뒤에 「{EN_REGION_TAG.trim()}」, 브랜드 id 뒤에 「{EN_ID_SUFFIX}」가
+                붙습니다. 상호 · 별칭 · 경쟁사에는 <b>영어 공식 이름</b>을 넣으세요(예: Keimyung University Dongsan Medical Center). 같은 브랜드를
+                한국어로도 재려면 한국어로 한 번 더 등록하세요.
+              </span>
+            )}
+          </fieldset>
           <label className="field">
             <span>업종 *</span>
             <input
@@ -1756,6 +1825,13 @@ export default function BrandOnboarding() {
             onChange={(e) => setCompetitorsRaw(e.target.value)}
             placeholder={'예) 경쟁사A, competitor-a.com\n경쟁사B, competitor-b.co.kr'}
           />
+          {compCount > 0 && (
+            <span className={compCount > COMPETITOR_MEASURED_MAX ? 'error' : 'hint'} role="status">
+              {compCount > COMPETITOR_MEASURED_MAX
+                ? `${compCount}곳 — 함께 측정은 앞 ${COMPETITOR_MEASURED_MAX}곳까지입니다. ${COMPETITOR_MEASURED_MAX + 1}번째부터(${compOverflow.join(', ')})는 대기로 측정하지 않으니, 중요한 곳을 위로 올리거나 지우세요.`
+                : `${compCount}곳 / 최대 ${COMPETITOR_MEASURED_MAX}곳 함께 측정`}
+            </span>
+          )}
           <span className="hint">
             경쟁사를 넣으면 Share of Mention·순위 비교가 가능합니다.{' '}
             <b>URL에서 자동 채우기</b>를 하면 경쟁사도 자동 추론되어 이 칸에 채워집니다
