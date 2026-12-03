@@ -92,9 +92,12 @@ const q = (url: string, platform: PlatformKey | null) => {
 ok('검색어 — 티스토리는 PC · /m/ 두 모양을 OR(끝 슬래시 · 질의 뗌, 호스트 소문자)', q('https://Fake.tistory.com/2/?category=7', 'tistory') === 'site:fake.tistory.com/2 OR site:fake.tistory.com/m/2', q('https://Fake.tistory.com/2/?category=7', 'tistory'))
 ok('검색어 — 티스토리 /m/ 주소로 적어도 같은 검색', q('https://fake.tistory.com/m/2', 'tistory') === 'site:fake.tistory.com/2 OR site:fake.tistory.com/m/2')
 ok(
-  '검색어 — 티스토리 한글 제목 주소는 인코딩 그대로',
-  q('https://fake.tistory.com/entry/%EA%B0%80%EC%83%81#c1', 'tistory') === 'site:fake.tistory.com/entry/%EA%B0%80%EC%83%81 OR site:fake.tistory.com/m/entry/%EA%B0%80%EC%83%81',
+  '검색어 — 티스토리 한글 제목 주소는 site:호스트 + 주소 끝 앞 4낱말(한글 경로 site:는 구글이 0건 — 2026-12-03 시험)',
+  q('https://fake.tistory.com/entry/%EA%B0%80%EC%83%81-%EB%B0%94%EB%8B%A4-%EC%82%B0%EC%B1%85-%EC%BD%94%EC%8A%A4-%EC%9D%BC%EB%B2%88#c1', 'tistory') === 'site:fake.tistory.com 가상 바다 산책 코스' &&
+    q('https://fake.tistory.com/m/entry/가상-바다', 'tistory') === 'site:fake.tistory.com 가상 바다',
+  q('https://fake.tistory.com/entry/%EA%B0%80%EC%83%81#c1', 'tistory'),
 )
+ok('검색어 — 티스토리 영문 제목 주소는 경로 site: 그대로', q('https://fake.tistory.com/entry/fake-post', 'tistory') === 'site:fake.tistory.com/entry/fake-post OR site:fake.tistory.com/m/entry/fake-post')
 ok(
   '검색어 — 네이버 블로그는 /id/logNo로(PostView 모양도) blog · m.blog 두 모양',
   q('https://blog.naver.com/PostView.naver?blogId=fakeid&logNo=224000000001', 'naver-blog') === 'site:blog.naver.com/fakeid/224000000001 OR site:m.blog.naver.com/fakeid/224000000001' &&
@@ -102,8 +105,15 @@ ok(
 )
 ok('검색어 — www가 붙은 주소는 두 모양', q('https://www.stay.example/blog/1', 'owned') === 'site:www.stay.example/blog/1 OR site:stay.example/blog/1')
 ok(
-  '검색어 — 그 밖은 등록 주소 그대로(인코딩 · 원문 한글 모두)',
-  q('https://wp.example/%ED%95%9C%EA%B8%80-slug/', 'other') === 'site:wp.example/%ED%95%9C%EA%B8%80-slug' && q('https://wp.example/한글-slug', 'other') === 'site:wp.example/한글-slug',
+  '검색어 — 그 밖 한글 주소도 site:호스트 + 낱말(인코딩 · 원문 같음, www 뗌)',
+  q('https://wp.example/notes/%ED%95%9C%EA%B8%80-slug/', 'other') === 'site:wp.example 한글 slug' &&
+    q('https://wp.example/notes/한글-slug', 'other') === 'site:wp.example 한글 slug' &&
+    q('https://www.wp.example/notes/한글-slug', 'owned') === 'site:wp.example 한글 slug',
+)
+ok('검색어 — 그 밖 영문 주소는 경로 site: 그대로', q('https://wp.example/s/img/01.html', 'other') === 'site:wp.example/s/img/01.html')
+ok(
+  '판정 — 낱말 검색에서 돌아온 한글 링크(원문 · 인코딩)도 같은 주소 → 찾음',
+  judgeGoogle('fake.tistory.com/entry/가상-바다', 'tistory', { search_metadata: { status: 'Success' }, search_information: { organic_results_state: 'Results for exact spelling' }, organic_results: [{ position: 1, link: 'https://fake.tistory.com/entry/%EA%B0%80%EC%83%81-%EB%B0%94%EB%8B%A4' }] }).outcome === 'found',
 )
 ok('검색어 — 추적 질의(utm_* · fbclid)만 떼고 찾는다', q('https://wp.example/post?utm_source=openai&fbclid=x', 'other') === 'site:wp.example/post')
 ok('검색어 — 추적 질의를 떼고도 질의가 남으면 자동으로 안 찾음', q('https://board.example/view?idx=5', 'other') === 'refused:query')

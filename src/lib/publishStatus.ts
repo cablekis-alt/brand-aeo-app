@@ -1082,6 +1082,30 @@ function registeredPath(url: string): string {
   return rest.slice(cut).replace(/#.*$/, '').replace(/\?.*$/, '').replace(/\/+$/, '')
 }
 
+/** 한글 주소에서 검색어로 쓰는 주소 끝 낱말 수(2026-12-03 시험: 앞 4낱말로 그 글을 찾음). */
+const SLUG_WORDS = 4
+
+/** 경로에 아스키 밖 글자(한글 등)가 있으면 마지막 경로 조각의 앞 낱말들 — 없거나 낱말이 안 나오면 null. */
+function slugWords(path: string): string[] | null {
+  let decoded = path
+  try {
+    decoded = decodeURI(path)
+  } catch {
+    // 잘못 인코딩된 경로 — 원문 그대로 본다.
+  }
+  if (!/[\u0080-￿]/.test(decoded)) return null
+  const last = decoded.split('/').filter(Boolean).pop() ?? ''
+  const words = last
+    .split(/[-_+.,|·\s]+/)
+    .map((w) => w.replace(/["\\()]/g, ''))
+    .filter(Boolean)
+    .slice(0, SLUG_WORDS)
+  return words.length ? words : null
+}
+
+/** 한글 주소 검색어 — site:호스트(www는 뗌 — 하위 호스트까지 잡힌다) + 주소 끝 낱말. */
+const siteWords = (host: string, words: string[]): SiteQuery => ({ ok: true, q: `site:${host.replace(/^www\./, '')} ${words.join(' ')}` })
+
 const siteOr = (forms: string[]): SiteQuery => {
   const q = forms.map((f) => `site:${f}`).join(' OR ')
   return q.length > SITE_QUERY_MAX ? { ok: false, reason: 'form' } : { ok: true, q }
@@ -1090,8 +1114,9 @@ const siteOr = (forms: string[]): SiteQuery => {
 /**
  * 구글 site: 검색어 — 색인 자동 확인(src/lib/indexAuto.ts)과 사람이 여는 「구글에서 확인」이 같은 검색어를 쓴다. 티스토리는 /m/ 모바일 주소로도
  * 색인될 수 있어 두 모양을, 네이버 블로그는 /아이디/글번호로(PostView 모양으로 적은 글도) blog · m.blog 두 모양을, www가 붙은 주소는 www 있는 ·
- * 없는 두 모양을 OR로 묻는다. 경로가 붙은 site: · OR · 한글 경로의 동작은 실제 키 시험 전이라 [모름] — 자동 판정이 정확한 주소 키로만
- * 「색인됨」을 적으므로 틀려도 「색인됨」을 잘못 적지는 않는다.
+ * 없는 두 모양을 OR로 묻는다. 경로에 한글(아스키 밖 글자)이 있으면 경로 site:는 쓰지 않고 「site:호스트 + 주소 끝 낱말」로 묻는다 —
+ * 2026-12-03 SerpAPI 시험에서 한글 경로 site:는 인코딩 · 원문 모두 0건이었고(블로그 목록에는 보이는 글), 호스트 + 낱말은 그 글을 찾았다.
+ * 자동 판정은 정확한 주소 키로만 「색인됨」을 적으므로 낱말로 다른 글이 잡혀도 「색인됨」을 잘못 적지는 않는다.
  */
 export function googleSiteQuery(url: string, platform: PlatformKey | null): SiteQuery {
   if (platform === 'youtube' || platform === 'instagram') return { ok: false, reason: 'platform' }
@@ -1112,9 +1137,12 @@ export function googleSiteQuery(url: string, platform: PlatformKey | null): Site
   if (!path || /[\s"\\]/.test(path)) return { ok: false, reason: 'form' }
   if (platform === 'tistory') {
     const p = path.replace(/^\/m(?=\/)/i, '')
-    return siteOr([`${host}${p}`, `${host}/m${p}`])
+    const words = slugWords(p)
+    return words ? siteWords(host, words) : siteOr([`${host}${p}`, `${host}/m${p}`])
   }
   if ([...u.searchParams.keys()].some((k) => !TRACKING_PARAM.test(k))) return { ok: false, reason: 'query' }
+  const words = slugWords(path)
+  if (words) return siteWords(host, words)
   return host.startsWith('www.') ? siteOr([`${host}${path}`, `${host.slice(4)}${path}`]) : siteOr([`${host}${path}`])
 }
 
