@@ -226,9 +226,15 @@ const RUN_DONE = {
     const headButton = () => [...doc.querySelectorAll('.page-actions button')].find((b) => (b.textContent ?? '').includes('구글 자동 확인') || (b.textContent ?? '').includes('확인하는 중'))
     const lead = () => doc.querySelector('.page-lead')?.textContent ?? ''
     const sent = (method: string, p: string) => asked.filter((a) => a.method === method && a.path === p)
-    const cellOf = (n: number) => {
-      const tr = [...doc.querySelectorAll('.ps-table tbody tr')].find((t) => t.querySelector(`a[href="${U(n)}"]`))
-      return tr?.querySelectorAll('td.ps-index')[1] ?? null
+    // 구글 칸 — 2026-12-08부터 목록은 한 줄씩이고 확인 칸은 줄을 눌러 여는 서랍(.ps-drawer)에 있다. 서랍을 열어 구글 칸(두 번째 .ps-index)을 읽고 닫는다.
+    type CellView = { text: string; chip: string; chipTitle: string } | null
+    const cellOf = async (n: number): Promise<CellView> => {
+      const tr = doc.querySelector(`.ps-table tbody tr[data-url="${U(n)}"]`)
+      await click(tr?.querySelector('.ps-row-open'))
+      const cell = doc.querySelector('.ps-drawer')?.querySelectorAll('.ps-index')[1] ?? null
+      const view = cell ? { text: cell.textContent ?? '', chip: cell.querySelector('.chip')?.textContent ?? '', chipTitle: cell.querySelector('.chip')?.getAttribute('title') ?? '' } : null
+      await click(doc.querySelector('.ps-drawer-x'))
+      return view
     }
     const mount = async (handler: (a: Asked) => Reply) => {
       reply = handler
@@ -262,7 +268,10 @@ const RUN_DONE = {
         !buttonNamed('확인하기') && !headButton() && !lead().includes('구글 자동 확인') && sent('POST', '/api/index-auto/plan').length === 0,
       panelText(),
     )
-    ok('키 없음 — 칩 「· 자동」 · 「마지막 확인이 자동」은 확인 기록만으로 보인다', (cellOf(2)?.textContent ?? '').includes('아직 · 자동') && (cellOf(2)?.textContent ?? '').includes('마지막 확인이 자동이에요') && !(cellOf(2)?.textContent ?? '').includes('30일째'))
+    {
+      const c2 = await cellOf(2)
+      ok('키 없음 — 칩 「· 자동」 · 「마지막 확인이 자동」은 확인 기록만으로 보인다', (c2?.text ?? '').includes('아직 · 자동') && (c2?.text ?? '').includes('마지막 확인이 자동이에요') && !(c2?.text ?? '').includes('30일째'))
+    }
     await unmount()
 
     // (다) 연결 설정이 틀림 — 서버 까닭을 보이고 단추 없음.
@@ -292,22 +301,23 @@ const RUN_DONE = {
     ok('키 있음 — page-lead에 「구글 자동 확인」 문장(검색마다 SerpAPI 사용량)', lead().includes('구글 자동 확인') && lead().includes('SerpAPI'), lead())
     ok('키 있음 — 머리 단추 「구글 자동 확인(2편)」(오늘 볼 글 어림)', (headButton()?.textContent ?? '') === '구글 자동 확인(2편)', headButton()?.textContent)
     ok('키 있음 — 펼치기 전에는 계획(계정 읽기)을 부르지 않는다 · 패널은 접힘', sent('POST', '/api/index-auto/plan').length === 0 && toggle()?.getAttribute('aria-expanded') === 'false')
+    const [c1, c2, c3, c4, c6] = [await cellOf(1), await cellOf(2), await cellOf(3), await cellOf(4), await cellOf(6)]
     ok(
       '칩 — 자동 기록은 「색인됨 · 자동」 · 「아직 · 자동」, 날짜는 「자동 확인」, 사람 기록은 꼬리표 없음',
-      (cellOf(1)?.querySelector('.chip')?.textContent ?? '') === '색인됨 · 자동' && (cellOf(1)?.textContent ?? '').includes('11/24 자동 확인') &&
-        (cellOf(2)?.querySelector('.chip')?.textContent ?? '') === '아직 · 자동' && (cellOf(6)?.querySelector('.chip')?.textContent ?? '') === '아직' && (cellOf(6)?.textContent ?? '').includes('11/23 확인'),
-      [cellOf(1)?.textContent, cellOf(2)?.textContent, cellOf(6)?.textContent],
+      c1?.chip === '색인됨 · 자동' && (c1?.text ?? '').includes('11/24 자동 확인') && c2?.chip === '아직 · 자동' && c6?.chip === '아직' && (c6?.text ?? '').includes('11/23 확인'),
+      [c1?.text, c2?.text, c6?.text],
     )
     ok(
       '칩 — 자동 「아직」의 풀이(확정 아님) · 자동 확인 기록을 칸 툴팁으로',
-      (cellOf(2)?.querySelector('.chip')?.getAttribute('title') ?? '').includes('site: 검색에서 이 주소를 못 찾았어요') && (cellOf(2)?.querySelector('.chip')?.getAttribute('title') ?? '').includes('자동 확인 기록: 11/24'),
-      cellOf(2)?.querySelector('.chip')?.getAttribute('title'),
+      (c2?.chipTitle ?? '').includes('site: 검색에서 이 주소를 못 찾았어요') && (c2?.chipTitle ?? '').includes('자동 확인 기록: 11/24'),
+      c2?.chipTitle,
     )
     ok(
       '칸 아래 — 결정적 「자동으로 못 가림 — 직접 확인해 주세요(까닭)」 · 오늘 일시 「오늘 자동으로 못 가림」 · 30일째 안내',
-      (cellOf(3)?.textContent ?? '').includes('자동으로 못 가림 — 직접 확인해 주세요(비슷한 주소가 많음)') && (cellOf(4)?.textContent ?? '').includes('오늘 자동으로 못 가림 — SerpAPI 응답 시간 초과') &&
-        (cellOf(2)?.textContent ?? '').includes('30일째(12/10)부터 「구글 자동 확인」에서 한 번 더 봐요'),
+      (c3?.text ?? '').includes('자동으로 못 가림 — 직접 확인해 주세요(비슷한 주소가 많음)') && (c4?.text ?? '').includes('오늘 자동으로 못 가림 — SerpAPI 응답 시간 초과') &&
+        (c2?.text ?? '').includes('30일째(12/10)부터 「구글 자동 확인」에서 한 번 더 봐요'),
     )
+    ok('서랍 — 닫으면 연 줄의 제목 단추로 포커스가 돌아간다', doc.querySelector('.ps-drawer') === null && doc.activeElement === doc.querySelector(`.ps-table tbody tr[data-url="${U(6)}"] .ps-row-open`))
     const tiles = doc.querySelector('.ps-summary')?.textContent ?? ''
     ok('요약 타일 — 구글 색인은 「색인됨인 글(자동 확인 포함)」', tiles.includes('색인됨인 글(자동 확인 포함)'), tiles)
 

@@ -792,6 +792,22 @@ export function dueStageOf(
 }
 
 /** 오늘 할 일 줄 — 서로 다른 주소로 센다(summarizeStatus와 같은 묶음). 같은 주소의 줄 가운데 가장 급한 단계로 한 번. */
+/**
+ * 글 목록 순서(2026-12-08 브랜드 표 개편) — 할 일이 있는 글 먼저(14일 지남 → 밀린 확인 → 오늘 차례), 그다음 올린 날이 최근인 순,
+ * 아직 안 올린 글 · 올린 날 모르는 글은 끝. 같은 값이면 받은 순서 그대로(안정 정렬).
+ */
+export function sortForList(rows: readonly PublishStatusRow[], today: string): PublishStatusRow[] {
+  const rank: Record<DueStage, number> = { over: 0, late: 1, today: 2 }
+  const keyOf = (r: PublishStatusRow) => {
+    const stage = dueStageOf(r, today)
+    return { due: stage ? rank[stage] : 3, day: r.kind === 'posted' ? (r.publishedOn ?? '') : '' }
+  }
+  return rows
+    .map((r, i) => ({ r, i, k: keyOf(r) }))
+    .sort((a, b) => a.k.due - b.k.due || (a.k.day === b.k.day ? 0 : a.k.day === '' ? 1 : b.k.day === '' ? -1 : b.k.day.localeCompare(a.k.day)) || a.i - b.i)
+    .map((x) => x.r)
+}
+
 export function summarizeDue(rows: readonly PublishStatusRow[], today: string): Record<DueStage, number> {
   const rank: Record<DueStage, number> = { today: 1, late: 2, over: 3 }
   const pages = new Map<string, DueStage>()

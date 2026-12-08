@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import IndexAutoPanel, { type IndexAutoLoad } from '../components/IndexAutoPanel'
 import PostImportPanel from '../components/PostImportPanel'
@@ -27,6 +27,7 @@ import {
   addDays,
   appHolderBrands,
   brandCards,
+  dueStageOf,
   emptyStateOf,
   ENGINE_NAME,
   externalTakedowns,
@@ -46,6 +47,7 @@ import {
   sameUrlBrands,
   searchLabel,
   SHOWN_WORD,
+  sortForList,
   summarizeDue,
   summarizeStatus,
   toggleWriterChip,
@@ -58,6 +60,7 @@ import {
   writerLabel,
   type CitationFilter,
   type DueStage,
+  type IndexCheck,
   type IndexEngine,
   type IndexState,
   type PublishStatus as PublishStatusData,
@@ -89,16 +92,36 @@ const DEFAULT_FILTER: StatusFilter = {
 /** 주소 칸에 보일 글자 — http(s)://를 뗀다(누르면 전체 주소로 연다). */
 const shortUrl = (url: string) => url.replace(/^https?:\/\//i, '').replace(/\/+$/, '')
 
-/** 맨 위 숫자 칸 — onClick이 있으면 누르면 표를 거르는 단추로 그린다. */
-interface Tile {
-  label: string
-  value: number | string
-  /** 숫자 뒤 작은 글자(「 / 8 확인」). */
-  unit?: string
-  sub: string
-  tone: '' | 'good' | 'warn'
-  pressed?: boolean
-  onClick?: () => void
+/** 브랜드 색 — 표 점 · 탭 · 목록 · 올린 시기 막대에 같은 색(경쟁 시계열 색 차례를 빌린다). 브랜드 표 순서대로 돌려 쓴다. */
+const BRAND_COLORS = ['var(--accent)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)', 'var(--series-5)', 'var(--series-6)'] as const
+
+/** 글 목록을 한 번에 보이는 편 수 — 더 보려면 「더 보기」. */
+const LIST_PAGE = 30
+
+/** 브랜드 표의 「보인 글 / 확인한 글」 칸 — 확인한 글이 없으면 「확인 전」. */
+function RatioCell({ shown, checked }: { shown: number; checked: number }) {
+  if (checked === 0) return <td className="muted">확인 전</td>
+  return (
+    <td>
+      <span className="ps-bt-num">{shown}</span>
+      <span className="ps-bt-of"> / {checked}</span>
+      <span className="ps-bt-bar" aria-hidden="true">
+        <i style={{ width: `${Math.round((shown / checked) * 100)}%` }} />
+      </span>
+    </td>
+  )
+}
+
+type DotState = 'on' | 'no' | 'wait' | ''
+/** 확인 기록 → 목록 점 — 보임(on) · 아직(no) · 미확인(빈 점). */
+const dotOf = (check: IndexCheck | null): DotState => (check?.state === 'shown' ? 'on' : check ? 'no' : '')
+function Dot({ state, label }: { state: DotState; label: string }) {
+  return (
+    <span className={`ps-d${state ? ` ${state}` : ''}`} aria-hidden="true">
+      <i />
+      {label}
+    </span>
+  )
 }
 
 /** 올린 시기 막대에서 가장 긴 막대의 높이(px). */
@@ -126,8 +149,8 @@ interface AutoCellExtra {
  * 붙이고(날짜 글자만으로는 표 · 스크린숏 · 화면 읽기에서 사라진다) 날짜를 「자동 확인」으로 쓴다. 자동 「아직」은 site: 검색에서 못 본
  * 것이지 미색인 확정이 아니라 칩 툴팁에 그 뜻과 자동 확인 기록을 둔다.
  */
-function IndexCell({ row, engine, busy, onMark, auto }: { row: PublishStatusRow; engine: IndexEngine; busy: boolean; onMark: MarkFn; auto?: AutoCellExtra }) {
-  if (row.kind === 'unposted') return <td className="ps-index muted">—</td>
+function IndexBody({ row, engine, busy, onMark, auto }: { row: PublishStatusRow; engine: IndexEngine; busy: boolean; onMark: MarkFn; auto?: AutoCellExtra }) {
+  if (row.kind === 'unposted') return <div className="ps-index muted">—</div>
   const check = row[engine]
   const tone = check?.state === 'shown' ? ' good' : check ? ' warn' : ''
   const searchUrl = engine === 'naver' ? naverSearchUrl(row) : row.url ? googleSearchUrl(row.url) : null
@@ -135,7 +158,7 @@ function IndexCell({ row, engine, busy, onMark, auto }: { row: PublishStatusRow;
   const isAuto = check?.source === 'auto'
   const chipTitle = [isAuto && check?.state === 'not-yet' ? AUTO_NOT_FOUND_NOTE : '', auto?.history ?? ''].filter(Boolean).join('\n')
   return (
-    <td className="ps-index">
+    <div className="ps-index">
       <span className={`chip${tone}`} title={chipTitle || undefined}>
         {indexStateLabel(engine, check)}
         {isAuto && <span className="ps-auto-tag"> · 자동</span>}
@@ -185,47 +208,47 @@ function IndexCell({ row, engine, busy, onMark, auto }: { row: PublishStatusRow;
           )}
         </div>
       )}
-    </td>
+    </div>
   )
 }
 
 /** 다시 볼 날 칸 — 오늘 다시 볼 글이면 어느 엔진인지(CSV와 같은 글자), 아니면 다음 날 · 14일 지남 · 확인 끝 · 모름. */
-function RecheckView({ row, today }: { row: PublishStatusRow; today: string }) {
-  if (row.kind === 'unposted') return <td />
-  if (row.removed) return <td className="muted">{recheckCell(row, today)}</td>
+function RecheckBody({ row, today }: { row: PublishStatusRow; today: string }) {
+  if (row.kind === 'unposted') return <span className="muted">—</span>
+  if (row.removed) return <span className="muted">{recheckCell(row, today)}</span>
   const r = rowRecheck(row, today)
   if (r.due) {
     return (
-      <td>
+      <>
         <span className="chip warn">{r.label}</span>
         <span className="ps-date">{r.note}</span>
-      </td>
+      </>
     )
   }
   if (r.nextOn) {
     return (
-      <td title={r.nextOn}>
+      <span title={r.nextOn}>
         <span className="mono">{monthDay(r.nextOn)}</span>
         <span className="ps-date">다음에 볼 날</span>
-      </td>
+      </span>
     )
   }
-  return <td className="muted">{r.label}</td>
+  return <span className="muted">{r.label}</span>
 }
 
-/** 「AI 인용」 칸 — 측정한 AI 답변에 인용됐는지(src/lib/statusCitation.ts). 여러 주 · 한 주 인용만 칩, 나머지는 글자. */
-function CitationView({ cell }: { cell: CitationCell }) {
-  if (cell.kind === 'na') return <td className="muted" title={cell.sub[0]}>{cell.label}</td>
+/** 「AI 인용」 — 측정한 AI 답변에 인용됐는지(src/lib/statusCitation.ts). 여러 주 · 한 주 인용만 칩, 나머지는 글자. */
+function CitationBody({ cell }: { cell: CitationCell }) {
+  if (cell.kind === 'na') return <span className="muted" title={cell.sub[0]}>{cell.label}</span>
   const quiet = cell.kind === 'loading' || cell.kind === 'unknown' || cell.kind === 'moved'
   return (
-    <td className="ps-cite">
+    <div className="ps-cite">
       {cell.tone ? <span className={`chip ${cell.tone}`}>{cell.label}</span> : <span className={quiet ? 'muted' : undefined}>{cell.label}</span>}
       {cell.sub.map((s) => (
         <span key={s} className="ps-date">
           {s}
         </span>
       ))}
-    </td>
+    </div>
   )
 }
 
@@ -486,6 +509,45 @@ export default function PublishStatus() {
   // 「관리」 동작 뒤 표를 다시 읽으면 메뉴가 닫히며 다시 그려진다 — 같은 줄의 「관리」로(줄이 숨었으면 결과 문구로) 포커스를 돌려준다.
   const focusAfterReload = useRef<string | null>(null)
   const manageNoteRef = useRef<HTMLParagraphElement | null>(null)
+  // 도구 메뉴 · 연 도구 칸(주소 등록 · 보는 법) · 목록 「더 보기」(거르기가 바뀌면 처음 묶음) · 연 글 서랍.
+  const [toolsOpen, setToolsOpen] = useState(false)
+  const toolsRef = useRef<HTMLDivElement | null>(null)
+  const [tool, setTool] = useState<'import' | 'howto' | null>(null)
+  const [more, setMore] = useState<{ key: string; n: number }>({ key: '', n: LIST_PAGE })
+  const [openKey, setOpenKey] = useState<string | null>(null)
+  const drawerFrom = useRef<HTMLElement | null>(null)
+  const closeRef = useRef<HTMLButtonElement | null>(null)
+  const closeDrawer = useCallback(() => {
+    setOpenKey(null)
+    drawerFrom.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    if (!toolsOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (!toolsRef.current?.contains(e.target as Node)) setToolsOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setToolsOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [toolsOpen])
+
+  // 서랍을 열면 닫기 단추로 포커스, Esc로 닫는다(닫으면 연 줄로 돌아간다).
+  useEffect(() => {
+    if (!openKey) return
+    closeRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeDrawer()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [openKey, closeDrawer])
 
   useEffect(() => {
     const rowKey = focusAfterReload.current
@@ -636,12 +698,10 @@ export default function PublishStatus() {
   }
 
   // 브랜드 · 작성자로 고른 범위 — 요약과 작성자 거르기 목록이 이 범위를 따른다(상태 거르기는 요약에 넣지 않는다).
-  const brands = [...new Map(rows.map((r) => [r.tenantId, r.brand])).entries()]
   const inBrand = rows.filter((r) => !filter.tenantId || r.tenantId === filter.tenantId)
   const writerOptions = [...new Map(inBrand.map((r) => [writerFilterValue(r), writerLabel(r)])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'ko'))
   const scope = inBrand.filter((r) => !filter.writer || writerFilterValue(r) === filter.writer)
   const sum = summarizeStatus(scope, today)
-  const citeSum = summarizeCitation(scope, citationOf)
   const citeMatches = (r: PublishStatusRow) => citationFilterMatches(filter.citation, citationOf(r).kind)
   const shown = filterRows(rows, filter, today, citeMatches)
   // AI 인용 거르기를 켰는데 아직 이력을 읽는 줄이 있다 — 빈 표를 「맞는 글 없음」으로 말하지 않고, 덜 찬 표에는 그렇다고 밝힌다.
@@ -677,61 +737,8 @@ export default function PublishStatus() {
   // 「다시 볼 날」 뒤에 「AI 인용」(확인 방법 두 열은 끝 그대로) — 이력을 읽는 중인 줄은 빈칸.
   const exportCsv = () =>
     downloadCsv(safeFileName(publishStatusFileName(today)), publishStatusCsv(shown, today, { checkMethods: true, citation: (r) => citationOf(r).csv }))
-  // 숫자 칸 — 누르면 아래 표가 그 조건으로 걸러진다(다시 누르면 푼다). 네이버 노출 · 미확인 칸은 뺐다(2026-11-16): 네이버를 누르지 않으면
-  // 늘 0 · 올린 글 전체와 같아 알려 주는 게 없었다. 네이버 칸 · 거르기는 표에 그대로 있다.
-  // 「판단 전」 — 올린 지 14일 안 측정만 있거나 올린 뒤 측정이 없는 글. 인용이 아직 붙을 수 있는 글이라 「인용 없음」과 가른다.
-  const pendingCount = citeSum.loading ? null : livePages(scope).filter((same) => same.some((r) => citationFilterMatches('pending', citationOf(r).kind))).length
-  const googleChecked = livePages(scope).filter((same) => same.some((r) => r.google !== null)).length
-  // 네이버 노출 칸 — v0.4.78에서 뺐다가(늘 0) v0.4.79 네이버 자동 확인으로 숫자가 생겨 다시 넣었다(2026-11-16).
-  const naverChecked = livePages(scope).filter((same) => same.some((r) => r.naver !== null)).length
-  const tiles: Tile[] = [
-    // 앱 밖 글이 있으면 올린 글을 앱 글 · 앱 밖 글로 나눠 보인다(같은 주소가 한 브랜드에서라도 앱 글이면 앱 글 — 합이 올린 글).
-    { label: '올린 글', value: sum.posted, sub: sum.external > 0 ? `앱 글 ${sum.app} · 앱 밖 ${sum.external}` : '뺀 글 · 안 올린 글 제외', tone: '' },
-    {
-      label: '네이버 노출',
-      value: sum.naverShown,
-      unit: ` / ${naverChecked} 확인`,
-      sub: rows.some((r) => r.naver?.source === 'auto') ? '노출됨인 글(자동 확인 포함)' : '노출됨으로 표시한 글',
-      tone: 'good',
-      pressed: filter.naver === 'shown',
-      onClick: () => patchFilter({ naver: filter.naver === 'shown' ? '' : 'shown' }),
-    },
-    {
-      label: '구글 색인',
-      value: sum.googleShown,
-      unit: ` / ${googleChecked} 확인`,
-      sub: autoOn || rows.some((r) => r.google?.source === 'auto') ? '색인됨인 글(자동 확인 포함)' : '색인됨으로 표시한 글',
-      tone: 'good',
-      pressed: filter.google === 'shown',
-      onClick: () => patchFilter({ google: filter.google === 'shown' ? '' : 'shown' }),
-    },
-    // 측정한 AI 답변에 인용된 글(표 「AI 인용」 칸과 같은 판단) — 읽는 중이면 숫자를 보이지 않고, 못 읽은 글은 0으로 세지 않고 따로 밝힌다.
-    // 숫자가 아닐 때(읽는 중 · 모두 못 읽음)는 「좋음」 색을 쓰지 않는다.
-    citeSum.loading
-      ? { label: 'AI 인용', value: '…', sub: '인용 이력을 읽는 중', tone: '' }
-      : citeSum.posts > 0 && citeSum.unknown === citeSum.posts
-        ? { label: 'AI 인용', value: '확인 불가', sub: `인용 이력을 읽지 못한 글 ${citeSum.unknown}편`, tone: '' }
-        : {
-            label: 'AI 인용',
-            value: citeSum.cited,
-            sub: `여러 주 ${citeSum.repeated} · 한 주 ${citeSum.once}${citeSum.unknown > 0 ? ` · 확인 불가 ${citeSum.unknown}` : ''}`,
-            tone: 'good',
-            pressed: filter.citation === 'cited',
-            onClick: () => patchFilter({ citation: filter.citation === 'cited' ? '' : 'cited' }),
-          },
-    pendingCount === null
-      ? { label: '인용 판단 전', value: '…', sub: '인용 이력을 읽는 중', tone: '' }
-      : {
-          label: '인용 판단 전',
-          value: pendingCount,
-          sub: '올린 지 얼마 안 됐거나 올린 뒤 측정 없음',
-          tone: '',
-          pressed: filter.citation === 'pending',
-          onClick: () => patchFilter({ citation: filter.citation === 'pending' ? '' : 'pending' }),
-        },
-  ]
 
-  // 오늘 할 일 — 다시 볼 글을 오늘 차례 · 밀림 · 14일 지남으로 나눈다(누르면 그 단계만 표에).
+  // 오늘 할 일 — 다시 볼 글을 오늘 차례 · 밀림 · 14일 지남으로 나눈다(누르면 그 단계만 목록에).
   const dueSum = summarizeDue(scope, today)
   const pickDue = (stage: DueStage | 'all') => {
     if (stage === 'all') patchFilter({ dueOnly: !(filter.dueOnly && !filter.dueStage), dueStage: '' })
@@ -747,24 +754,63 @@ export default function PublishStatus() {
   const naverRun = naver?.run ?? null
   const naverLabel = naverRunning && naverRun ? `네이버 확인하는 중… ${naverRun.done}/${naverRun.total}` : `네이버 자동 확인(${naverDue}편)`
 
-  // 브랜드 카드 · 작성자 격자 · 올린 시기 막대 — 카드와 격자는 브랜드 거르기와 상관없이 모든 브랜드를 보인다(고른 카드만 강조).
+  // 브랜드 표(2026-12-08) — 카드 대신 브랜드 한 줄씩. 브랜드가 늘어도 줄만 는다. 맨 위 「전체」 줄은 모든 브랜드를 같은 주소 한 번으로 센다.
   const cards = brandCards(rows, data?.writers ?? [])
-  const cardCite = (tenantId: string) => (citeSum.loading ? null : summarizeCitation(rows.filter((r) => r.tenantId === tenantId), citationOf))
+  const colorOf = (tenantId: string) => BRAND_COLORS[Math.max(0, cards.findIndex((c) => c.tenantId === tenantId)) % BRAND_COLORS.length]!
+  const statsOf = (rs: PublishStatusRow[]) => {
+    const pages = livePages(rs)
+    const cs = summarizeCitation(rs, citationOf)
+    return {
+      sum: summarizeStatus(rs, today),
+      naverChecked: pages.filter((same) => same.some((r) => r.naver !== null)).length,
+      googleChecked: pages.filter((same) => same.some((r) => r.google !== null)).length,
+      cite: cs.loading ? null : cs,
+      pending: cs.loading ? null : pages.filter((same) => same.some((r) => citationFilterMatches('pending', citationOf(r).kind))).length,
+    }
+  }
+  const allStats = statsOf(rows)
+  const citeLoadingAll = allStats.cite === null
+  const brandTable = [
+    { tenantId: '', brand: '전체', color: null as string | null, assigned: 0, assignedPosted: 0, stats: allStats },
+    ...cards.map((c) => ({ tenantId: c.tenantId, brand: c.brand, color: colorOf(c.tenantId), assigned: c.assigned, assignedPosted: c.assignedPosted, stats: statsOf(rows.filter((r) => r.tenantId === c.tenantId)) })),
+  ]
+  const naverNote = rows.some((r) => r.naver?.source === 'auto') ? '노출됨인 글(자동 확인 포함)' : '노출됨으로 표시한 글'
+  const googleNote = autoOn || rows.some((r) => r.google?.source === 'auto') ? '색인됨인 글(자동 확인 포함)' : '색인됨으로 표시한 글'
+  const pickBrand = (tenantId: string) => pickFilter({ tenantId, writer: '' })
+
+  // 작성자별 진행 — 브랜드를 골랐을 때 그 브랜드 작성자만(배정이 없는 브랜드는 앱 밖 글 수만).
   const grid = writerGrid(data?.writers ?? [], cards.map((c) => c.tenantId))
-  // 격자의 「앱 밖」 줄 — 브랜드마다 살아 있는 앱 밖 글 수(배정이 없어 「올린/배정」 대신 편 수만). 인용은 AI 인용 칸과 같은 판정.
   const externalOf = (tenantId: string) => {
     const ext = rows.filter((r) => r.tenantId === tenantId && r.origin === 'external' && r.kind === 'posted' && !r.removed)
-    const cited = citeSum.loading ? null : ext.filter((r) => ['repeated', 'once'].includes(citationOf(r).kind)).length
+    const cited = citeLoadingAll ? null : ext.filter((r) => ['repeated', 'once'].includes(citationOf(r).kind)).length
     return { n: ext.length, cited }
   }
-  const hasExternal = grid.brands.some((b) => externalOf(b.tenantId).n > 0)
+  const selCard = filter.tenantId ? (cards.find((c) => c.tenantId === filter.tenantId) ?? null) : null
+  const selWriters = selCard ? grid.keys.map((k) => grid.cell(selCard.tenantId, k)).filter((w): w is NonNullable<typeof w> => w !== null) : []
+  const selExternal = selCard ? externalOf(selCard.tenantId) : null
+  const writerHint = !selCard
+    ? '브랜드를 고르면 그 브랜드 작성자만 보여요'
+    : selWriters.length === 0
+      ? '배정 없이 올리는 브랜드'
+      : `${selCard.brand} · ${selWriters.length}명 · 올림 ${selWriters.reduce((n, w) => n + w.posted, 0)}/${selWriters.reduce((n, w) => n + w.assigned, 0)}`
+  const toggleWriter = (tenantId: string, writer: string) => {
+    const next = toggleWriterChip(filter, { tenantId, writer }, chipBefore)
+    setFilter(next.filter)
+    setChipBefore(next.before)
+  }
+
+  // 올린 시기 — 보름 묶음마다 브랜드별로 쌓는다(고른 브랜드가 있으면 그 브랜드만). 숫자는 같은 주소를 한 번으로 센 합.
   const pageCited = (same: readonly PublishStatusRow[]): boolean | null => {
     const kinds = same.map((r) => citationOf(r).kind)
     if (kinds.includes('repeated') || kinds.includes('once')) return true
     return kinds.includes('loading') ? null : false
   }
   const timeline = publishTimeline(scope, pageCited)
-  const timelineMax = Math.max(1, ...timeline.bars.map((b) => b.posted))
+  const tlBrands = cards.filter((c) => !filter.tenantId || c.tenantId === filter.tenantId)
+  const tlByBrand = new Map(tlBrands.map((c) => [c.tenantId, new Map(publishTimeline(scope.filter((r) => r.tenantId === c.tenantId), () => false).bars.map((b) => [b.period, b.posted]))]))
+  const segOf = (period: string) => tlBrands.map((c) => ({ c, n: tlByBrand.get(c.tenantId)?.get(period) ?? 0 })).filter((x) => x.n > 0)
+  const timelineMax = Math.max(1, ...timeline.bars.map((b) => segOf(b.period).reduce((n, x) => n + x.n, 0)))
+
   const filtered =
     Boolean(filter.tenantId || filter.writer || filter.naver || filter.google || filter.citation || filter.dueOnly || filter.dueStage || filter.period) ||
     !filter.showUnposted ||
@@ -772,6 +818,30 @@ export default function PublishStatus() {
   const clearFilter = () => {
     setFilter(DEFAULT_FILTER)
     setChipBefore(null)
+  }
+
+  // 글 목록 — 할 일 먼저 · 최근 올린 순으로 한 줄씩, LIST_PAGE편씩 보인다(거르기를 바꾸면 처음 묶음으로).
+  const ordered = sortForList(shown, today)
+  const listKey = JSON.stringify(filter)
+  const limit = more.key === listKey ? more.n : LIST_PAGE
+  const visible = ordered.slice(0, limit)
+  const openRow = openKey ? (rows.find((r) => r.rowKey === openKey) ?? null) : null
+  const openDrawer = (r: PublishStatusRow, from: HTMLElement) => {
+    drawerFrom.current = from
+    setOpenKey(r.rowKey)
+  }
+
+  // 도구 — 가끔 쓰는 일(네이버 자동 확인 · 주소 한꺼번에 등록 · CSV · 보는 법)을 단추 하나에 모은다. 메뉴는 늘 그려 두고 숨긴다.
+  const showTool = (next: 'import' | 'howto') => {
+    setToolsOpen(false)
+    setTool(next)
+    if (next === 'import') {
+      setTimeout(() => {
+        const panel = document.querySelector<HTMLDetailsElement>('.ps-toolpanel .pi-panel')
+        if (panel) panel.open = true
+        panel?.querySelector('summary')?.focus()
+      }, 0)
+    }
   }
 
   return (
@@ -788,50 +858,93 @@ export default function PublishStatus() {
               {headLabel}
             </button>
           )}
-          {/* AI 인용 거르기를 켠 채 이력을 읽는 중이면 아직 표에 들지 않은 글이 빠진 파일이 된다 — 다 읽은 뒤 받는다. */}
-          <button
-            type="button"
-            className="btn"
-            onClick={exportCsv}
-            disabled={!data || shown.length === 0 || citeLoading}
-            title={citeLoading ? 'AI 인용 이력을 다 읽은 뒤 받을 수 있습니다' : undefined}
-          >
-            CSV로 받기
-          </button>
+          <div className="ps-tools-menu" ref={toolsRef}>
+            <button type="button" className="btn" aria-haspopup="menu" aria-expanded={toolsOpen} aria-controls="ps-tools-list" onClick={() => setToolsOpen((o) => !o)}>
+              도구 ▾
+            </button>
+            <div className="ps-menu" id="ps-tools-list" role="menu" hidden={!toolsOpen}>
+              {naver?.configured && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={naverRunning || naverDue === 0}
+                  onClick={() => {
+                    setToolsOpen(false)
+                    startNaver()
+                  }}
+                >
+                  <b>{naverLabel}</b>
+                  <span>네이버 검색으로 노출 여부를 대신 확인해요</span>
+                </button>
+              )}
+              <button type="button" role="menuitem" onClick={() => showTool('import')}>
+                <b>주소 한꺼번에 등록</b>
+                <span>작성자가 보낸 글 주소를 앱 글과 맞춰 올린 글로 적어요</span>
+              </button>
+              {/* AI 인용 거르기를 켠 채 이력을 읽는 중이면 아직 목록에 들지 않은 글이 빠진 파일이 된다 — 다 읽은 뒤 받는다. */}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setToolsOpen(false)
+                  exportCsv()
+                }}
+                disabled={!data || shown.length === 0 || citeLoading}
+                title={citeLoading ? 'AI 인용 이력을 다 읽은 뒤 받을 수 있습니다' : undefined}
+              >
+                <b>CSV로 받기</b>
+                <span>지금 거른 목록 그대로</span>
+              </button>
+              <button type="button" role="menuitem" onClick={() => showTool('howto')}>
+                <b>이 화면 보는 법</b>
+                <span>숫자 · 점 표시 뜻, 다시 볼 날</span>
+              </button>
+            </div>
+          </div>
           <button type="button" className="btn" onClick={reload}>
             다시 읽기
           </button>
         </div>
       </header>
-      {/* 풀이는 접어 둔다(2026-11-16 대시보드) — 길게 펼쳐 두면 숫자 칸 · 표가 화면 아래로 밀렸다. */}
-      <details className="ps-howto">
-        <summary>이 화면 보는 법</summary>
-      {autoOn ? (
-        <p className="page-lead">
-          고객 브랜드에 올린 글을 한 표로 봅니다. 네이버는 직접 검색해 확인합니다 — 「네이버에서 확인」으로 검색 창을 연 뒤 본 결과대로 「노출됨」 또는
-          「아직」을 누르세요. 구글은 14일째 차례에 「구글 자동 확인」으로 앱이 대신 검색할 수 있고(검색 한 번마다 SerpAPI 사용량이 듭니다), 「구글에서
-          확인」으로 직접 보고 눌러도 됩니다. 누르지 않은 글은 「미확인」입니다. 올린 뒤 3 · 7 · 14일째에 다시 봅니다. 「앱 밖 글」은 앱에서 만들지 않은
-          글입니다 — 작성자 진행 · 점수 · 보고서에는 넣지 않고, 다시 볼 날은 추적을 시작한 날부터 셉니다.
+      {/* 풀이 — 「도구 → 이 화면 보는 법」으로 연다. */}
+      <div className="ps-howto" hidden={tool !== 'howto'}>
+        {autoOn ? (
+          <p className="page-lead">
+            고객 브랜드에 올린 글을 한 화면에서 봅니다. 네이버는 직접 검색해 확인합니다 — 글 줄을 눌러 연 칸에서 「네이버에서 확인」으로 검색 창을 연 뒤 본
+            결과대로 「노출됨」 또는 「아직」을 누르세요. 구글은 14일째 차례에 「구글 자동 확인」으로 앱이 대신 검색할 수 있고(검색 한 번마다 SerpAPI 사용량이
+            듭니다), 「구글에서 확인」으로 직접 보고 눌러도 됩니다. 누르지 않은 글은 「미확인」입니다. 올린 뒤 3 · 7 · 14일째에 다시 봅니다. 「앱 밖 글」은 앱에서
+            만들지 않은 글입니다 — 작성자 진행 · 점수 · 보고서에는 넣지 않고, 다시 볼 날은 추적을 시작한 날부터 셉니다.
+          </p>
+        ) : (
+          <p className="page-lead">
+            고객 브랜드에 올린 글을 한 화면에서 봅니다. 네이버 · 구글은 지금 직접 검색해 확인합니다 — 글 줄을 눌러 연 칸에서 「네이버에서 확인」 · 「구글에서
+            확인」으로 검색 창을 연 뒤 본 결과대로 「노출됨 · 색인됨」 또는 「아직」을 누르세요. 누르지 않은 글은 「미확인」입니다. 올린 뒤 3 · 7 · 14일째에 다시
+            봅니다. 「앱 밖 글」은 앱에서 만들지 않은 글입니다 — 작성자 진행 · 점수 · 보고서에는 넣지 않고, 다시 볼 날은 추적을 시작한 날부터 셉니다.
+          </p>
+        )}
+        <p className="ps-howto-dots">
+          목록의 점 — <span className="ps-d on"><i /></span> 노출 · 색인 · 인용됨 <span className="ps-d no"><i /></span> 아직 <span className="ps-d"><i /></span> 미확인 · 인용 없음
         </p>
-      ) : (
-        <p className="page-lead">
-          고객 브랜드에 올린 글을 한 표로 봅니다. 네이버 · 구글은 지금 직접 검색해 확인합니다 — 「네이버에서 확인」 · 「구글에서 확인」으로 검색 창을 연 뒤
-          본 결과대로 「노출됨 · 색인됨」 또는 「아직」을 누르세요. 누르지 않은 글은 「미확인」입니다. 올린 뒤 3 · 7 · 14일째에 다시 봅니다. 「앱 밖 글」은
-          앱에서 만들지 않은 글입니다 — 작성자 진행 · 점수 · 보고서에는 넣지 않고, 다시 볼 날은 추적을 시작한 날부터 셉니다.
-        </p>
-      )}
-      </details>
+        <button type="button" className="ghost" onClick={() => setTool(null)}>
+          닫기
+        </button>
+      </div>
       <IndexAutoPanel load={autoLoad} open={autoOpen} onOpenChange={setAutoOpen} onStatus={setAutoStatus} onRunEnd={reload} onRetry={reload} onPlan={setAutoPlan} />
-      {/* 작성자들이 보낸 주소를 한꺼번에 적는다 — 적으면 이 표를 다시 읽는다. 오늘은 서버가 센 날(읽기 전이면 이 PC의 한국 날짜). */}
-      <PostImportPanel
-        today={today || todayKst()}
-        brands={data?.brands ?? []}
-        onRegistered={() => {
-          // 등록으로 표가 바뀌었다 — 앞선 「관리」 결과 문구는 지금 상태와 어긋날 수 있어 지운다.
-          setManageNote(null)
-          setReloadKey((k) => k + 1)
-        }}
-      />
+      {/* 작성자들이 보낸 주소를 한꺼번에 적는다 — 「도구 → 주소 한꺼번에 등록」으로 연다. 숨겨도 그려 두어 적던 내용이 남는다. */}
+      <div className="ps-toolpanel" hidden={tool !== 'import'}>
+        <PostImportPanel
+          today={today || todayKst()}
+          brands={data?.brands ?? []}
+          onRegistered={() => {
+            // 등록으로 표가 바뀌었다 — 앞선 「관리」 결과 문구는 지금 상태와 어긋날 수 있어 지운다.
+            setManageNote(null)
+            setReloadKey((k) => k + 1)
+          }}
+        />
+        <button type="button" className="ghost" onClick={() => setTool(null)}>
+          주소 등록 닫기
+        </button>
+      </div>
 
       {!state.loaded && <p className="muted">발행 현황을 불러오는 중…</p>}
       {state.error && (
@@ -873,6 +986,21 @@ export default function PublishStatus() {
                 {manageNote.text}
               </p>
             ))}
+          {naverError && (
+            <p className="error" role="alert">
+              네이버 자동 확인: {naverError}
+            </p>
+          )}
+          {naverShowResult && naverRun && naverRun.endedAt && (
+            <p className={naverRun.stoppedBy ? 'error' : 'pi-note'} role={naverRun.stoppedBy ? 'alert' : 'status'}>
+              네이버 자동 확인 {naverRun.stoppedBy ? '멈춤' : '끝'} — 노출됨 {naverRun.shown} · 아직 {naverRun.notYet}
+              {naverRun.skipped > 0 && ` · 건너뜀 ${naverRun.skipped}`}
+              {naverRun.unknown > 0 && ` · 못 가림 ${naverRun.unknown}`}
+              {naverRun.untitled > 0 && ` · 제목 몰라 직접 볼 글 ${naverRun.untitled}`}
+              {naverRun.stoppedBy && ` · ${naverRun.stoppedBy}`}
+              {naverRun.notYet > 0 && ' (「아직 · 자동」은 확정이 아니에요 — 다음 다시 볼 날에 또 찾아요)'}
+            </p>
+          )}
 
           {empty === 'issues' ? (
             <p className="muted">파일을 읽지 못한 브랜드가 있어 보일 줄이 없습니다. 위 오류의 파일을 고친 뒤 「다시 읽기」를 누르세요.</p>
@@ -882,9 +1010,98 @@ export default function PublishStatus() {
             </p>
           ) : (
             <>
-              {/* 오늘 할 일 — 다시 볼 글을 세 단계로. 누르면 그 단계만 표에 남는다. */}
+              {/* 브랜드 표 — 줄의 브랜드 이름을 누르면 아래 전체가 그 브랜드로 걸러진다. */}
+              <section className="ps-summary ps-bt" aria-label="브랜드별 요약">
+                <div className="table-wrap">
+                  <table className="ps-bt-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">브랜드</th>
+                        <th scope="col">올린 글</th>
+                        <th scope="col">배정</th>
+                        <th scope="col" title={naverNote}>
+                          네이버 노출
+                        </th>
+                        <th scope="col" title={googleNote}>
+                          구글 색인
+                        </th>
+                        <th scope="col" title="측정한 AI 답변이 글 주소를 출처로 단 글 — 구글 색인과는 다릅니다">
+                          AI 인용
+                        </th>
+                        <th scope="col" title="오늘 다시 볼 글(오늘 차례 · 밀린 확인 · 14일 지남)">
+                          할 일
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {brandTable.map((b) => {
+                        const on = filter.tenantId === b.tenantId
+                        const st = b.stats
+                        return (
+                          <tr key={b.tenantId || 'all'} className={`${b.tenantId ? '' : 'ps-bt-total'}${on ? ' on' : ''}`}>
+                            <th scope="row">
+                              <button type="button" className="ps-bt-name" aria-pressed={on} onClick={() => pickBrand(b.tenantId)}>
+                                {b.color && <span className="ps-bdot" style={{ background: b.color }} aria-hidden="true" />}
+                                {b.brand}
+                              </button>
+                            </th>
+                            <td>
+                              <span className="ps-bt-num">{st.sum.posted}</span>
+                              {st.sum.external > 0 && (
+                                <span className="ps-bt-sub">
+                                  앱 {st.sum.app} · 밖 {st.sum.external}
+                                </span>
+                              )}
+                            </td>
+                            <td>
+                              {!b.tenantId ? null : b.assigned > 0 ? (
+                                <span className="ps-bt-num">
+                                  {b.assignedPosted}/{b.assigned}
+                                </span>
+                              ) : (
+                                <span className="muted">배정 없음</span>
+                              )}
+                            </td>
+                            <RatioCell shown={st.sum.naverShown} checked={st.naverChecked} />
+                            <RatioCell shown={st.sum.googleShown} checked={st.googleChecked} />
+                            <td>
+                              {st.cite === null ? (
+                                <span className="muted">…</span>
+                              ) : st.cite.posts > 0 && st.cite.unknown === st.cite.posts ? (
+                                <span className="muted">확인 불가</span>
+                              ) : (
+                                <span className="ps-bt-num">{st.cite.cited}</span>
+                              )}
+                              {st.pending !== null && st.pending > 0 && <span className="ps-bt-sub">판단 전 {st.pending}</span>}
+                            </td>
+                            <td>
+                              <span className={`ps-bt-todo${st.sum.due === 0 ? ' zero' : ''}`}>{st.sum.due}</span>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="ps-bt-note">
+                  네이버 — {naverNote} · 구글 — {googleNote} · 「/ n」은 한 번이라도 확인한 글 · 같은 주소는 한 번만 셉니다
+                </p>
+              </section>
+
+              {/* 브랜드 고르기 — 위에 붙어 따라온다. 할 일 · 목록 · 작성자 · 올린 시기가 모두 이 브랜드를 따른다. */}
+              <nav className="ps-tabs" aria-label="브랜드 고르기">
+                {brandTable.map((b) => (
+                  <button key={b.tenantId || 'all'} type="button" className="ps-tab" aria-pressed={filter.tenantId === b.tenantId} onClick={() => pickBrand(b.tenantId)}>
+                    {b.color && <span className="ps-bdot" style={{ background: b.color }} aria-hidden="true" />}
+                    {b.brand}
+                    <span className="ps-tab-n">{b.stats.sum.posted}</span>
+                  </button>
+                ))}
+              </nav>
+
+              {/* 오늘 할 일 — 다시 볼 글을 세 단계로. 누르면 그 단계만 목록에 남는다. */}
               <section className="ps-todo" aria-label="오늘 할 일">
-                <span className="ps-todo-head">오늘 할 일</span>
+                <span className="ps-todo-head">할 일</span>
                 {sum.due === 0 ? (
                   <span className="muted">오늘 다시 볼 글이 없습니다.</span>
                 ) : (
@@ -912,213 +1129,10 @@ export default function PublishStatus() {
                     </button>
                   </>
                 )}
-                {naver?.configured && (
-                  <button type="button" className="btn ps-todo-naver" disabled={naverRunning || naverDue === 0} onClick={startNaver}>
-                    {naverLabel}
-                  </button>
-                )}
+                <span className="ps-todo-sort">할 일 먼저 · 최근 올린 순</span>
               </section>
-              {naverError && (
-                <p className="error" role="alert">
-                  네이버 자동 확인: {naverError}
-                </p>
-              )}
-              {naverShowResult && naverRun && naverRun.endedAt && (
-                <p className={naverRun.stoppedBy ? 'error' : 'pi-note'} role={naverRun.stoppedBy ? 'alert' : 'status'}>
-                  네이버 자동 확인 {naverRun.stoppedBy ? '멈춤' : '끝'} — 노출됨 {naverRun.shown} · 아직 {naverRun.notYet}
-                  {naverRun.skipped > 0 && ` · 건너뜀 ${naverRun.skipped}`}
-                  {naverRun.unknown > 0 && ` · 못 가림 ${naverRun.unknown}`}
-                  {naverRun.untitled > 0 && ` · 제목 몰라 직접 볼 글 ${naverRun.untitled}`}
-                  {naverRun.stoppedBy && ` · ${naverRun.stoppedBy}`}
-                  {naverRun.notYet > 0 && ' (「아직 · 자동」은 확정이 아니에요 — 다음 다시 볼 날에 또 찾아요)'}
-                </p>
-              )}
-
-              <section className="ps-summary" aria-label="요약">
-                {tiles.map((t) => {
-                  const body = (
-                    <>
-                      <span className="ps-sum-label">{t.label}</span>
-                      <span className="ps-sum-value">
-                        {t.value}
-                        {t.unit && <span className="ps-sum-unit">{t.unit}</span>}
-                      </span>
-                      <span className="ps-sum-sub">{t.sub}</span>
-                    </>
-                  )
-                  const cls = `ps-sum${t.tone ? ` ${t.tone}` : ''}`
-                  return t.onClick ? (
-                    <button key={t.label} type="button" className={`${cls} ps-sum-btn${t.pressed ? ' on' : ''}`} aria-pressed={Boolean(t.pressed)} onClick={t.onClick}>
-                      {body}
-                    </button>
-                  ) : (
-                    <div key={t.label} className={cls}>
-                      {body}
-                    </div>
-                  )
-                })}
-              </section>
-
-              {/* 브랜드 카드 — 누르면 그 브랜드로 거른다(다시 누르면 모든 브랜드). 플랫폼 막대로 어디에 올렸는지 본다. */}
-              {cards.length > 0 && (
-                <section className="ps-brands" aria-label="브랜드별">
-                  {cards.map((c) => {
-                    const on = filter.tenantId === c.tenantId
-                    const cs = cardCite(c.tenantId)
-                    return (
-                      <button
-                        key={c.tenantId}
-                        type="button"
-                        className={`ps-brand${on ? ' on' : ''}`}
-                        aria-pressed={on}
-                        onClick={() => pickFilter({ tenantId: on ? '' : c.tenantId, writer: '' })}
-                      >
-                        <span className="ps-brand-name">{c.brand}</span>
-                        <span className="ps-brand-count">
-                          올린 글 <b>{c.posted}</b>
-                          {c.assigned > 0 && ` · 배정 ${c.assignedPosted}/${c.assigned}`}
-                        </span>
-                        {c.posted > 0 && (
-                          <span className="ps-plat-bar" aria-hidden="true">
-                            {c.platforms.map((p, i) => (
-                              <span key={`${p.key}|${p.label}`} className={`ps-plat ps-plat-${i < 3 ? i : 3}`} style={{ flexGrow: p.n }} />
-                            ))}
-                          </span>
-                        )}
-                        <span className="ps-brand-plats">{c.platforms.map((p) => `${p.label} ${p.n}`).join(' · ') || '올린 글 없음'}</span>
-                        <span className="ps-brand-stats">
-                          AI 인용 <b>{cs === null ? '…' : cs.posts > 0 && cs.unknown === cs.posts ? '확인 불가' : cs.cited}</b>
-                          {' · '}네이버 {c.naverChecked > 0 ? `${c.naverShown}/${c.naverChecked}` : '확인 전'}
-                          {' · '}구글 {c.googleChecked > 0 ? `${c.googleShown}/${c.googleChecked}` : '확인 전'}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </section>
-              )}
-
-              <div className="ps-dash-row">
-                {/* 작성자 × 브랜드 — 칸을 누르면 그 작성자 글로 거른다(지금까지의 작성자 칩과 같은 동작). */}
-                {grid.keys.length > 0 && (
-                  <section className="ps-panel" aria-label="작성자별 진행">
-                    <h2 className="ps-panel-title">작성자 × 브랜드</h2>
-                    <div className="ps-grid" style={{ gridTemplateColumns: `auto repeat(${grid.brands.length}, minmax(0, 1fr))` }}>
-                      <span />
-                      {grid.brands.map((b) => (
-                        <span key={b.tenantId} className="ps-grid-head" title={b.brand}>
-                          {b.brand}
-                        </span>
-                      ))}
-                      {grid.keys.map((key) => (
-                        <Fragment key={key}>
-                          <span className="ps-grid-key">{key}</span>
-                          {grid.brands.map((b) => {
-                            const w = grid.cell(b.tenantId, key)
-                            if (!w) return <span key={b.tenantId} className="ps-grid-cell none" aria-hidden="true">—</span>
-                            const value = `${w.key}\n${w.name}`
-                            const on = filter.writer === value && filter.tenantId === b.tenantId
-                            const state = w.posted >= w.assigned ? 'done' : w.posted === 0 ? 'zero' : 'part'
-                            return (
-                              <button
-                                key={b.tenantId}
-                                type="button"
-                                className={`ps-grid-cell ${state}${on ? ' on' : ''}`}
-                                aria-pressed={on}
-                                aria-label={`${b.brand} ${w.key} · ${w.name} — 배정 ${w.assigned}편 중 ${w.posted}편 올림`}
-                                title={`${w.key} · ${w.name} — 배정 ${w.assigned}편 중 ${w.posted}편 올림${w.unsure ? ` · ${w.unsure}편은 올렸는지 미확인(글을 쓴 질문지 판을 모름)` : ''}`}
-                                onClick={() => {
-                                  const next = toggleWriterChip(filter, { tenantId: b.tenantId, writer: value }, chipBefore)
-                                  setFilter(next.filter)
-                                  setChipBefore(next.before)
-                                }}
-                              >
-                                {w.posted}/{w.assigned}
-                                {w.unsure ? '?' : ''}
-                              </button>
-                            )
-                          })}
-                        </Fragment>
-                      ))}
-                      {hasExternal && (
-                        <>
-                          <span className="ps-grid-key">앱 밖</span>
-                          {grid.brands.map((b) => {
-                            const e = externalOf(b.tenantId)
-                            if (e.n === 0) return <span key={b.tenantId} className="ps-grid-cell none" aria-hidden="true">—</span>
-                            const on = filter.writer === 'external' && filter.tenantId === b.tenantId
-                            const cited = e.cited === null ? '' : ` · AI 인용 ${e.cited}편`
-                            return (
-                              <button
-                                key={b.tenantId}
-                                type="button"
-                                className={`ps-grid-cell ext${on ? ' on' : ''}`}
-                                aria-pressed={on}
-                                aria-label={`${b.brand} 앱 밖 글 ${e.n}편${cited}`}
-                                title={`앱에서 만들지 않은 글 ${e.n}편(배정 없음)${cited}`}
-                                onClick={() => {
-                                  const next = toggleWriterChip(filter, { tenantId: b.tenantId, writer: 'external' }, chipBefore)
-                                  setFilter(next.filter)
-                                  setChipBefore(next.before)
-                                }}
-                              >
-                                {e.n}편
-                              </button>
-                            )
-                          })}
-                        </>
-                      )}
-                    </div>
-                  </section>
-                )}
-
-                {/* 올린 시기 — 열흘 묶음마다 올린 글(막대)과 그 가운데 AI 인용된 글(진한 부분). 누르면 그 묶음으로 거른다. */}
-                {timeline.bars.length > 0 && (
-                  <section className="ps-panel" aria-label="올린 시기">
-                    <h2 className="ps-panel-title">올린 시기</h2>
-                    <div className="ps-tl">
-                      {timeline.bars.map((b) => {
-                        const on = filter.period === b.period
-                        return (
-                          <button
-                            key={b.period}
-                            type="button"
-                            className={`ps-tl-col${on ? ' on' : ''}`}
-                            aria-pressed={on}
-                            aria-label={`${b.label} 올린 글 ${b.posted}편${b.cited === null ? '' : ` · AI 인용 ${b.cited}편`}`}
-                            onClick={() => patchFilter({ period: on ? '' : b.period })}
-                          >
-                            <span className="ps-tl-n">
-                              {b.posted}
-                              <span className="ps-tl-cite">{b.cited === null ? ' · …' : b.cited > 0 ? ` · 인용 ${b.cited}` : ''}</span>
-                            </span>
-                            <span className="ps-tl-bar" style={{ height: `${Math.max(4, Math.round((b.posted / timelineMax) * TIMELINE_BAR_PX))}px` }}>
-                              {b.cited !== null && b.cited > 0 && <span className="ps-tl-cited" style={{ height: `${Math.round((b.cited / b.posted) * 100)}%` }} />}
-                            </span>
-                            <span className="ps-tl-label">{b.label}</span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                    <p className="ps-panel-note">
-                      <span className="ps-tl-key" /> 올린 글 <span className="ps-tl-key cited" /> 그 가운데 AI 인용
-                      {timeline.undated > 0 && ` · 올린 날 모름 ${timeline.undated}편 빠짐`}
-                    </p>
-                  </section>
-                )}
-              </div>
 
               <div className="ps-tools">
-                <label className="ps-field">
-                  <span>브랜드</span>
-                  <select value={filter.tenantId} onChange={(e) => pickFilter({ tenantId: e.target.value, writer: '' })}>
-                    <option value="">모든 브랜드</option>
-                    {brands.map(([id, brand]) => (
-                      <option key={id} value={id}>
-                        {brand}
-                      </option>
-                    ))}
-                  </select>
-                </label>
                 <label className="ps-field">
                   <span>작성자</span>
                   <select value={filter.writer} onChange={(e) => pickFilter({ writer: e.target.value })}>
@@ -1174,7 +1188,7 @@ export default function PublishStatus() {
 
               {citeLoading && shown.length > 0 && (
                 <p className="muted" role="status">
-                  AI 인용 이력을 읽는 중이라 아직 표에 들지 않은 글이 있습니다.
+                  AI 인용 이력을 읽는 중이라 아직 목록에 들지 않은 글이 있습니다.
                 </p>
               )}
               {shown.length === 0 ? (
@@ -1183,79 +1197,259 @@ export default function PublishStatus() {
                 </p>
               ) : (
                 <div className="table-wrap ps-table-wrap">
-                  <table className="ps-table">
+                  <table className="ps-table ps-list">
                     <thead>
                       <tr>
-                        <th scope="col">브랜드</th>
-                        <th scope="col">작성자</th>
-                        <th scope="col">글 제목</th>
+                        <th scope="col">올린 날</th>
+                        <th scope="col">제목</th>
+                        {!filter.tenantId && <th scope="col">브랜드</th>}
                         <th scope="col">플랫폼</th>
-                        <th scope="col">주소</th>
-                        <th scope="col">발행일</th>
-                        <th scope="col">네이버 노출</th>
-                        <th scope="col">구글 색인</th>
-                        <th scope="col" title="측정한 AI 답변이 이 글 주소를 출처로 달았는지 — 측정마다 셉니다. 구글 색인(검색엔진이 글을 아는가)과는 다릅니다.">
-                          AI 인용
+                        <th scope="col" title="네이버 노출 · 구글 색인 · AI 인용">
+                          네 · 구 · AI
                         </th>
-                        <th scope="col">다시 볼 날</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {shown.map((r) => (
-                        <tr key={r.rowKey} className={r.removed ? 'ps-removed' : r.kind === 'unposted' ? 'ps-unposted' : undefined}>
-                          <td className="ps-nowrap">{r.brand}</td>
-                          <td className={`ps-nowrap${r.writer ? '' : ' muted'}`} title={r.writerUnknown ? WRITER_UNKNOWN_NOTE[r.writerUnknown] : undefined}>
-                            {writerLabel(r)}
-                          </td>
-                          <td className="ps-title">
-                            {r.title ?? <span className="muted">제목 미확인</span>}
-                            {r.origin === 'external' && (
-                              <span className="chip info ps-tag" title="앱에서 만들지 않은 글 — 작성자 진행 · 점수 · 보고서에 넣지 않습니다">
-                                앱 밖 글
-                              </span>
-                            )}
-                            {r.kind === 'unposted' && <span className="chip ps-tag">{unpostedLabel(r)}</span>}
-                            {r.removed && <span className="chip ps-tag">{recheckCell(r, today)}</span>}
-                            {r.origin === 'external' && (
-                              <ExternalManage
-                                key={`${r.rowKey}|${r.publishedOn ?? ''}|${r.removed?.reason ?? ''}`}
-                                row={r}
-                                rows={rows}
-                                brands={data.brands ?? []}
-                                today={today}
-                                onStart={() => setManageNote(null)}
-                                onChanged={(note) => {
-                                  setManageNote(note)
-                                  focusAfterReload.current = r.rowKey
-                                  setReloadKey((k) => k + 1)
+                      {visible.map((r) => {
+                        const stage = dueStageOf(r, today)
+                        const cite = citationOf(r)
+                        return (
+                          <tr
+                            key={r.rowKey}
+                            data-row-key={r.rowKey}
+                            data-url={r.url ?? undefined}
+                            className={`${r.removed ? 'ps-removed' : r.kind === 'unposted' ? 'ps-unposted' : ''}${openKey === r.rowKey ? ' open' : ''}`}
+                            onClick={(e) => openDrawer(r, e.currentTarget.querySelector<HTMLElement>('.ps-row-open') ?? e.currentTarget)}
+                          >
+                            <td className="mono ps-list-day">{r.kind === 'unposted' ? '—' : r.publishedOn ? monthDay(r.publishedOn) : '모름'}</td>
+                            <td className="ps-list-title">
+                              <button
+                                type="button"
+                                className="ps-row-open"
+                                title={r.title ?? undefined}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  openDrawer(r, e.currentTarget)
                                 }}
-                              />
+                              >
+                                {r.title ?? <span className="muted">제목 미확인</span>}
+                              </button>
+                              {stage && <span className={`ps-flag ps-flag-${stage}`}>{DUE_STAGES.find((d) => d.stage === stage)?.label}</span>}
+                              {r.origin === 'external' && <span className="chip info ps-tag">앱 밖</span>}
+                              {r.kind === 'unposted' && <span className="chip ps-tag">{unpostedLabel(r)}</span>}
+                              {r.removed && <span className="chip ps-tag">{recheckCell(r, today)}</span>}
+                            </td>
+                            {!filter.tenantId && (
+                              <td className="ps-nowrap">
+                                <span className="ps-bdot" style={{ background: colorOf(r.tenantId) }} aria-hidden="true" />
+                                {r.brand}
+                              </td>
                             )}
-                          </td>
-                          <td className="ps-nowrap">{r.platform?.label ?? '—'}</td>
-                          <td className="ps-url">
-                            {r.url ? (
-                              <a href={r.url} target="_blank" rel="noreferrer" title={r.url}>
-                                {shortUrl(r.url)}
-                              </a>
-                            ) : (
-                              '—'
-                            )}
-                            {r.key && !r.removed && sameUrl.has(r.key) && (
-                              <span className="ps-date">같은 주소: {sameUrl.get(r.key)!.filter((b) => b !== r.brand).join(', ')}</span>
-                            )}
-                          </td>
-                          <td className="mono">{r.kind === 'unposted' ? '—' : (r.publishedOn ?? '모름')}</td>
-                          <IndexCell row={r} engine="naver" busy={busy === `${r.rowKey}|naver`} onMark={mark} />
-                          <IndexCell row={r} engine="google" busy={busy === `${r.rowKey}|google`} onMark={mark} auto={googleAuto(r)} />
-                          <CitationView cell={citationOf(r)} />
-                          <RecheckView row={r} today={today} />
-                        </tr>
-                      ))}
+                            <td className="ps-nowrap">{r.platform?.label ?? '—'}</td>
+                            <td className="ps-nowrap">
+                              {r.kind === 'unposted' ? (
+                                <span className="muted">—</span>
+                              ) : (
+                                <span
+                                  className="ps-dots"
+                                  aria-label={`네이버 ${indexStateLabel('naver', r.naver)} · 구글 ${indexStateLabel('google', r.google)} · AI 인용 ${cite.label}`}
+                                >
+                                  <Dot state={dotOf(r.naver)} label="네" />
+                                  <Dot state={dotOf(r.google)} label="구" />
+                                  <Dot state={cite.kind === 'repeated' || cite.kind === 'once' ? 'on' : cite.kind === 'loading' ? 'wait' : ''} label="AI" />
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
+                  {ordered.length > visible.length && (
+                    <button type="button" className="ps-more" onClick={() => setMore({ key: listKey, n: limit + LIST_PAGE })}>
+                      {Math.min(LIST_PAGE, ordered.length - visible.length)}편 더 보기 <span className="muted">({visible.length}/{ordered.length})</span>
+                    </button>
+                  )}
                 </div>
               )}
+
+              {/* 작성자별 진행 — 브랜드를 골랐을 때만 칸이 나온다. 칸을 누르면 그 작성자 글로 거른다. */}
+              <details className="ps-fold">
+                <summary>
+                  작성자별 진행 <span className="ps-fold-hint">{writerHint}</span>
+                </summary>
+                <div className="ps-fold-body">
+                  {!selCard ? (
+                    <p className="muted">위에서 브랜드를 고르세요.</p>
+                  ) : (
+                    <>
+                      {selWriters.length === 0 && <p className="muted">{selCard.brand}는 작성자 배정 없이 올리는 브랜드예요.</p>}
+                      <div className="ps-writers">
+                        {selWriters.map((w) => {
+                          const value = `${w.key}\n${w.name}`
+                          const on = filter.writer === value && filter.tenantId === selCard.tenantId
+                          const cls = w.posted >= w.assigned ? 'done' : w.posted === 0 ? 'zero' : 'part'
+                          return (
+                            <button
+                              key={w.key}
+                              type="button"
+                              className={`ps-grid-cell ps-writer ${cls}${on ? ' on' : ''}`}
+                              aria-pressed={on}
+                              aria-label={`${selCard.brand} ${w.key} · ${w.name} — 배정 ${w.assigned}편 중 ${w.posted}편 올림`}
+                              title={`${w.key} · ${w.name} — 배정 ${w.assigned}편 중 ${w.posted}편 올림${w.unsure ? ` · ${w.unsure}편은 올렸는지 미확인(글을 쓴 질문지 판을 모름)` : ''}`}
+                              onClick={() => toggleWriter(selCard.tenantId, value)}
+                            >
+                              <span className="ps-writer-key">{w.key}</span>
+                              {w.posted}/{w.assigned}
+                              {w.unsure ? '?' : ''}
+                            </button>
+                          )
+                        })}
+                        {selExternal && selExternal.n > 0 && (
+                          <button
+                            type="button"
+                            className={`ps-grid-cell ps-writer ext${filter.writer === 'external' ? ' on' : ''}`}
+                            aria-pressed={filter.writer === 'external'}
+                            title={`앱에서 만들지 않은 글 ${selExternal.n}편(배정 없음)${selExternal.cited === null ? '' : ` · AI 인용 ${selExternal.cited}편`}`}
+                            onClick={() => toggleWriter(selCard.tenantId, 'external')}
+                          >
+                            <span className="ps-writer-key">앱 밖</span>
+                            {selExternal.n}편
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </details>
+
+              {/* 올린 시기 — 보름 묶음마다 브랜드별로 쌓은 막대. 누르면 그 묶음으로 거른다. */}
+              {timeline.bars.length > 0 && (
+                <details className="ps-fold">
+                  <summary>
+                    올린 시기 <span className="ps-fold-hint">보름 단위 · 브랜드별 쌓기</span>
+                  </summary>
+                  <div className="ps-fold-body">
+                    <div className="ps-tl">
+                      {timeline.bars.map((b) => {
+                        const on = filter.period === b.period
+                        const segs = segOf(b.period)
+                        return (
+                          <button
+                            key={b.period}
+                            type="button"
+                            className={`ps-tl-col${on ? ' on' : ''}`}
+                            aria-pressed={on}
+                            aria-label={`${b.label} 올린 글 ${b.posted}편${b.cited === null ? '' : ` · AI 인용 ${b.cited}편`} — ${segs.map((x) => `${x.c.brand} ${x.n}`).join(', ')}`}
+                            onClick={() => patchFilter({ period: on ? '' : b.period })}
+                          >
+                            <span className="ps-tl-n">
+                              {b.posted}
+                              <span className="ps-tl-cite">{b.cited === null ? ' · …' : b.cited > 0 ? ` · 인용 ${b.cited}` : ''}</span>
+                            </span>
+                            <span className="ps-tl-stack">
+                              {segs.map((x) => (
+                                <span
+                                  key={x.c.tenantId}
+                                  className="ps-tl-seg"
+                                  title={`${x.c.brand} ${x.n}편`}
+                                  style={{ height: `${Math.max(3, Math.round((x.n / timelineMax) * TIMELINE_BAR_PX))}px`, background: colorOf(x.c.tenantId) }}
+                                />
+                              ))}
+                            </span>
+                            <span className="ps-tl-label">{b.label}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <p className="ps-panel-note">
+                      {tlBrands.map((c) => (
+                        <span key={c.tenantId} className="ps-tl-legend">
+                          <span className="ps-bdot" style={{ background: colorOf(c.tenantId) }} aria-hidden="true" />
+                          {c.brand}
+                        </span>
+                      ))}
+                      {tlBrands.length > 1 && ' · 숫자는 같은 주소를 한 번으로 센 합(두 브랜드에 적힌 글은 막대 조각이 양쪽에 있어요)'}
+                      {timeline.undated > 0 && ` · 올린 날 모름 ${timeline.undated}편 빠짐`}
+                    </p>
+                  </div>
+                </details>
+              )}
+            </>
+          )}
+
+          {/* 글 자세히 — 목록 줄을 누르면 오른쪽에서 열린다. 확인 표시 · 고쳤어요 · 관리는 여기서 한다. */}
+          {openRow && (
+            <>
+              <div className="ps-scrim" aria-hidden="true" onClick={closeDrawer} />
+              <aside className="ps-drawer" aria-labelledby="ps-drawer-title">
+                <button type="button" className="ps-drawer-x" ref={closeRef} aria-label="글 자세히 닫기" onClick={closeDrawer}>
+                  ×
+                </button>
+                <p className="ps-drawer-meta">
+                  <span className="ps-bdot" style={{ background: colorOf(openRow.tenantId) }} aria-hidden="true" />
+                  {openRow.brand} · {openRow.platform?.label ?? '플랫폼 모름'} ·{' '}
+                  <span title={openRow.writerUnknown ? WRITER_UNKNOWN_NOTE[openRow.writerUnknown] : undefined}>{writerLabel(openRow)}</span>
+                </p>
+                <h2 id="ps-drawer-title">{openRow.title ?? '제목 미확인'}</h2>
+                <p className="ps-drawer-tags">
+                  {openRow.origin === 'external' && (
+                    <span className="chip info ps-tag" title="앱에서 만들지 않은 글 — 작성자 진행 · 점수 · 보고서에 넣지 않습니다">
+                      앱 밖 글
+                    </span>
+                  )}
+                  {openRow.kind === 'unposted' && <span className="chip ps-tag">{unpostedLabel(openRow)}</span>}
+                  {openRow.removed && <span className="chip ps-tag">{recheckCell(openRow, today)}</span>}
+                </p>
+                <dl className="ps-drawer-dl">
+                  <dt>주소</dt>
+                  <dd className="ps-url">
+                    {openRow.url ? (
+                      <a href={openRow.url} target="_blank" rel="noreferrer" title={openRow.url}>
+                        {shortUrl(openRow.url)}
+                      </a>
+                    ) : (
+                      '—'
+                    )}
+                    {openRow.key && !openRow.removed && sameUrl.has(openRow.key) && (
+                      <span className="ps-date">같은 주소: {sameUrl.get(openRow.key)!.filter((b) => b !== openRow.brand).join(', ')}</span>
+                    )}
+                  </dd>
+                  <dt>발행일</dt>
+                  <dd className="mono">{openRow.kind === 'unposted' ? '—' : (openRow.publishedOn ?? '모름')}</dd>
+                  <dt>네이버 노출</dt>
+                  <dd>
+                    <IndexBody row={openRow} engine="naver" busy={busy === `${openRow.rowKey}|naver`} onMark={mark} />
+                  </dd>
+                  <dt>구글 색인</dt>
+                  <dd>
+                    <IndexBody row={openRow} engine="google" busy={busy === `${openRow.rowKey}|google`} onMark={mark} auto={googleAuto(openRow)} />
+                  </dd>
+                  <dt title="측정한 AI 답변이 이 글 주소를 출처로 달았는지 — 측정마다 셉니다. 구글 색인(검색엔진이 글을 아는가)과는 다릅니다.">AI 인용</dt>
+                  <dd>
+                    <CitationBody cell={citationOf(openRow)} />
+                  </dd>
+                  <dt>다시 볼 날</dt>
+                  <dd>
+                    <RecheckBody row={openRow} today={today} />
+                  </dd>
+                </dl>
+                {openRow.origin === 'external' && (
+                  <ExternalManage
+                    key={`${openRow.rowKey}|${openRow.publishedOn ?? ''}|${openRow.removed?.reason ?? ''}`}
+                    row={openRow}
+                    rows={rows}
+                    brands={data.brands ?? []}
+                    today={today}
+                    onStart={() => setManageNote(null)}
+                    onChanged={(note) => {
+                      setManageNote(note)
+                      focusAfterReload.current = openRow.rowKey
+                      setReloadKey((k) => k + 1)
+                    }}
+                  />
+                )}
+              </aside>
             </>
           )}
         </>

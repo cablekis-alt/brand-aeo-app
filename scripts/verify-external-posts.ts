@@ -1834,7 +1834,12 @@ try {
       const from = asked.length
       return () => asked.slice(from).filter((a) => a.method !== 'GET').map((a) => `${a.method} ${a.path}`)
     }
-    ok('C17 (준비) 앱 밖 줄마다 「관리」가 있다', manageOf(10) !== null && manageOf(11) !== null && hideBox(10)?.disabled === false)
+    // 2026-12-08부터 「관리」는 목록 줄을 눌러 여는 서랍(.ps-drawer)에 있다 — 그 줄을 열고 본다.
+    const openRow = async (n: number) => click(doc.querySelector(`.ps-table tbody tr[data-url="${U(n)}"] .ps-row-open`))
+    await openRow(11)
+    const has11 = manageOf(11) !== null
+    await openRow(10)
+    ok('C17 (준비) 앱 밖 줄마다 「관리」가 있다(줄을 열면 서랍에)', has11 && manageOf(10) !== null && hideBox(10)?.disabled === false)
     await click(hideBox(10))
     let writes = sinceMark()
     await click(removeBtn(10))
@@ -1872,6 +1877,7 @@ try {
       writes().join() === 'PATCH /api/external-posts/vui-a/x-uiuiuiuiui10' && (manageOf(10)?.querySelector('[role="alert"]')?.textContent ?? '').includes('깨져 있어'),
     )
     patchReply = { status: 200, body: { post: {}, posts: [] } }
+    await openRow(11)
     ok(
       'C17 — 같은 주소가 다른 브랜드에 남아 있으면 숨김을 고를 수 없고 그 까닭(이미 새 글 찾기에 나오지 않음)을 보인다',
       hideBox(11)?.disabled === true && (manageOf(11)?.textContent ?? '').includes('가상여관의 앱 글에 남아 있어 새 글 찾기에는 이미 나오지 않습니다'),
@@ -2160,6 +2166,10 @@ try {
     const NAME20 = '가상스테이 「가상 손글 20」 티스토리'
     const summaryOf = (name: string) => doc.querySelector(`summary[aria-label="${name} 앱 밖 글 관리"]`) as HTMLElement | null
     const manage20 = () => summaryOf(NAME20)?.parentElement ?? null
+    // 2026-12-08부터 「관리」는 목록 줄을 눌러 여는 서랍에 있다 — 같은 주소의 앱 글 줄도 있어 「앱 밖」 줄을 고른다.
+    const openExternal = async (n: number) =>
+      click([...doc.querySelectorAll(`.ps-table tbody tr[data-url="${U(n)}"]`)].find((tr) => (tr.textContent ?? '').includes('앱 밖'))?.querySelector('.ps-row-open'))
+    await openExternal(20)
     const brandBox = (brand: string) =>
       ([...(manage20()?.querySelectorAll('.ps-manage-brands label') ?? [])].find((l) => (l.textContent ?? '').startsWith(brand))?.querySelector('input') ?? null) as HTMLInputElement | null
     ok(
@@ -2203,6 +2213,7 @@ try {
     const removedToggle = [...doc.querySelectorAll('label.ps-toggle')].find((l) => (l.textContent ?? '').includes('내린 · 뺀 글'))?.querySelector('input')
     await click(removedToggle)
     const NAME22 = '가상스테이 「가상 손글 22」 티스토리'
+    await openExternal(22)
     ok('검토 반영 — 「글을 내림」으로 뺀 줄의 「관리」에도 올린 날 칸이 있다', summaryOf(NAME22)?.parentElement?.querySelector(`input[aria-label="${NAME22} 올린 날"]`) !== null)
     await React.act(async () => root.unmount())
   } catch (err) {

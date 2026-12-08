@@ -54,6 +54,7 @@ import {
   rowRecheck,
   sameUrlBrands,
   searchLabel,
+  sortForList,
   summarizeDue,
   summarizeStatus,
   toggleWriterChip,
@@ -382,6 +383,23 @@ const dueRows = [
   row({ rowKey: 'd4', key: 'fake.tistory.com/d4', publishedOn: '2026-11-02' }),
 ]
 const dueSum = summarizeDue(dueRows, '2026-11-06')
+{
+  // 글 목록 순서 — 할 일(14일 지남 → 밀림 → 오늘 차례) 먼저, 그다음 최근 올린 순, 안 올린 글은 끝, 같은 값은 받은 순서.
+  const order = (rs: PublishStatusRow[], today: string) => sortForList(rs, today).map((r) => r.rowKey).join(',')
+  const list = [
+    row({ rowKey: 's-unposted', kind: 'unposted', postId: null, url: null, platform: null, publishedOn: null }),
+    row({ rowKey: 's-old-done', publishedOn: '2026-10-01', naver: shown('2026-10-04'), google: shown('2026-10-04') }),
+    row({ rowKey: 's-new-done', publishedOn: '2026-11-05', naver: shown('2026-11-06'), google: shown('2026-11-06') }),
+    row({ rowKey: 's-today', publishedOn: '2026-11-03' }),
+    row({ rowKey: 's-late', publishedOn: '2026-11-01' }),
+    row({ rowKey: 's-over', publishedOn: '2026-10-20' }),
+    row({ rowKey: 's-new-done2', publishedOn: '2026-11-05', naver: shown('2026-11-06'), google: shown('2026-11-06') }),
+  ]
+  ok(
+    '글 목록 순서 — 14일 지남 · 밀림 · 오늘 차례 먼저, 그다음 최근 올린 순(같은 날은 받은 순서), 안 올린 글은 끝',
+    order(list, '2026-11-06') === 's-over,s-late,s-today,s-new-done,s-new-done2,s-old-done,s-unposted',
+  )
+}
 ok('오늘 할 일 — 같은 주소는 한 번, 가장 급한 단계로(요약 「오늘 다시 볼」 합과 같다)', dueSum.over === 1 && dueSum.today === 1 && dueSum.late === 1 && summarizeStatus(dueRows, '2026-11-06').due === 3)
 ok(
   '거르기 — 오늘 할 일 단계 · 올린 시기(켜면 안 올린 글은 빠진다)',
