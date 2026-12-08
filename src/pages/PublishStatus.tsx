@@ -922,9 +922,6 @@ export default function PublishStatus() {
             봅니다. 「앱 밖 글」은 앱에서 만들지 않은 글입니다 — 작성자 진행 · 점수 · 보고서에는 넣지 않고, 다시 볼 날은 추적을 시작한 날부터 셉니다.
           </p>
         )}
-        <p className="ps-howto-dots">
-          목록의 점 — <span className="ps-d on"><i /></span> 노출 · 색인 · 인용됨 <span className="ps-d no"><i /></span> 아직 <span className="ps-d"><i /></span> 미확인 · 인용 없음
-        </p>
         <button type="button" className="ghost" onClick={() => setTool(null)}>
           닫기
         </button>
@@ -1186,6 +1183,27 @@ export default function PublishStatus() {
                 )}
               </div>
 
+              {/* 점 범례 — 목록 위에 늘 보인다(베이지 「아직」과 빈 점 「미확인」을 헷갈리지 않게). */}
+              <p className="ps-legend" aria-label="목록 점 표시 뜻">
+                <span className="ps-legend-item">
+                  <span className="ps-d on" aria-hidden="true">
+                    <i />
+                  </span>
+                  노출 · 색인 · 인용됨
+                </span>
+                <span className="ps-legend-item">
+                  <span className="ps-d no" aria-hidden="true">
+                    <i />
+                  </span>
+                  확인했지만 아직 안 나옴
+                </span>
+                <span className="ps-legend-item">
+                  <span className="ps-d" aria-hidden="true">
+                    <i />
+                  </span>
+                  아직 확인 안 함 · 인용 없음
+                </span>
+              </p>
               {citeLoading && shown.length > 0 && (
                 <p className="muted" role="status">
                   AI 인용 이력을 읽는 중이라 아직 목록에 들지 않은 글이 있습니다.

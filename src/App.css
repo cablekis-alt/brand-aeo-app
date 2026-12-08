@@ -9762,8 +9762,18 @@ button.ps-grid-cell:hover { border-color: var(--ink-2); }
 .ps-toolpanel > .pi-panel {
   justify-self: stretch;
 }
-.ps-howto-dots {
-  margin: 0;
+.ps-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ps-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 /* 브랜드 표 — 브랜드 한 줄씩(늘어나도 줄만 는다). */
 .ps-bt {
