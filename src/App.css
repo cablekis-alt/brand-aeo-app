@@ -11817,6 +11817,8 @@ tr.self .rcp-bar i { background: var(--accent); }
 .rcp[lang='en'] { word-break: normal; }
 /* 보고서 본문 묶음 — 화면 배치는 그대로(묶음 상자를 만들지 않는다). 영문판 인쇄는 앞 다섯 쪽만. */
 .report-body { display: contents; }
+/* 사실성 원문 확인 표시 — 리스크 상자 머리. */
+.facts-review { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 10px; font-size: 13px; }
 .page-actions .axis-tabs { margin: 0; }
 @media print {
   .report-lang-en > :not(.rcp) { display: none !important; }

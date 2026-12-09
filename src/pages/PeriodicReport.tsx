@@ -46,6 +46,7 @@ import { isoWeekOf, kstDate } from '../lib/publishedUrl'
 import { buildRecommendationEvidence } from '../lib/recommendationEvidence'
 import { explainScore, ownedDomainCitations, recentRuns, scoreExplainData, separateRunNote, topSourceDomains } from '../lib/reportExplain'
 import { useRunHistory } from '../lib/useRunHistory'
+import { kstStamp } from '../lib/runTrend'
 import { brandLabel, variantTag } from '../lib/brandVariant'
 import { usePublishedHistory } from '../lib/usePublishedHistory'
 import type { CitationBreakdownRow, QuestionBank, QuestionRepeatAnalysis } from '../lib/types'
@@ -117,6 +118,23 @@ const EXEC_TOP = 5
 
 /** 파일 이름에 못 쓰는 글자와 띄어쓰기 · 쉼표를 뺀다 — 「스테이,머뭄」 → 「스테이머뭄」. */
 const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|,.\s]+/g, '')
+
+/** 원문 확인 표시 저장 자리 — 브랜드 · 주별 하나(「틀림」 기록 서명과 함께 둔다). */
+const factsStoreKey = (card: { tenantId: string; weekOf: string }) => `report-facts-reviewed:${card.tenantId}:${card.weekOf}`
+
+/** 저장된 확인 시각 — 「틀림」 기록이 그때와 같을 때만. */
+function readFactsReview(card: { tenantId: string; weekOf: string } | null | undefined, sig: string): string | null {
+  if (!card || !sig) return null
+  try {
+    const raw = localStorage.getItem(factsStoreKey(card))
+    if (!raw) return null
+    const v = JSON.parse(raw) as { sig?: string; at?: string }
+    return v.sig === sig && typeof v.at === 'string' ? v.at : null
+  } catch (err) {
+    console.warn('원문 확인 표시를 읽지 못했습니다', err)
+    return null
+  }
+}
 
 /** CSS 문자열 값 — @page 머리말에 브랜드 이름을 넣는다(따옴표 · 역슬래시 이스케이프). */
 const cssString = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ')}"`
@@ -477,9 +495,39 @@ export default function PeriodicReport() {
   )
   const reportLang: ReportLang = cohortPages ? langChoice : 'ko'
   const en = reportLang === 'en'
-  const checks = useMemo(
+  const rawChecks = useMemo(
     () => (card && cohort && cohortLoaded ? trustChecks(card, history, cohortLoaded.members, cohort, self?.general ?? null) : null),
     [card, cohort, cohortLoaded, history, self],
+  )
+  /*
+   * 사실성 「틀림」 원문 확인 표시 — 운영자가 「리스크 · 사실성」 상자에서 원문을 보고 누른다. 이 PC에 그 주 보고서별로 남고, 「틀림」
+   * 기록이 바뀌면(다시 측정 · 정비) 표시는 풀린다. 표시가 있으면 점검의 「사람 확인」이 「확인」으로 바뀌고 인쇄 때 다시 묻지 않는다.
+   */
+  const factsKey = card && period === 'week' ? `${card.tenantId}|${card.weekOf}|${card.hallucinationFlags.join('\n')}` : ''
+  const [factsReview, setFactsReview] = useState<{ key: string; at: string | null }>(() => ({ key: '', at: null }))
+  if (factsReview.key !== factsKey) setFactsReview({ key: factsKey, at: readFactsReview(card, factsKey) })
+  const factsReviewedAt = factsReview.key === factsKey ? factsReview.at : null
+  const markFactsReview = (on: boolean) => {
+    if (!card) return
+    const at = on ? new Date().toISOString() : null
+    try {
+      if (at) localStorage.setItem(factsStoreKey(card), JSON.stringify({ sig: factsKey, at }))
+      else localStorage.removeItem(factsStoreKey(card))
+    } catch (err) {
+      console.warn('원문 확인 표시를 저장하지 못했습니다', err)
+    }
+    setFactsReview({ key: factsKey, at })
+  }
+  const checks = useMemo(
+    () =>
+      rawChecks?.map((c) =>
+        c.id !== 'facts' || c.status !== 'review'
+          ? c
+          : factsReviewedAt
+            ? { ...c, status: 'ok' as const, detail: `${c.detail.replace(/ 원문을 확인한 뒤 씁니다\.$/, '')} — ${kstStamp(factsReviewedAt)}에 원문을 확인했습니다.` }
+            : { ...c, detail: `${c.detail} 아래 「리스크 · 사실성」 상자에서 원문을 본 뒤 「원문을 확인했어요」를 누르세요.` },
+      ) ?? null,
+    [rawChecks, factsReviewedAt],
   )
   const topCitations = useMemo(() => (evidence && evidence.citationRows.length > 0 ? citationTop(evidence.citationRows) : null), [evidence])
   // 자사 출처를 질문 종류로 — 위 표의 자사 건수와 같은 모집단(실증 질문 제외). 그 주 질문지를 못 찾으면 null.
@@ -685,7 +733,12 @@ export default function PeriodicReport() {
   const onPrint = () => {
     if (
       reviewLeft > 0 &&
-      !window.confirm(`측정 신뢰도 점검에 사람 확인 ${reviewLeft}건이 남아 있습니다. 그래도 인쇄 · PDF로 저장할까요?`)
+      !window.confirm(
+        `측정 신뢰도 점검에 사람 확인 ${reviewLeft}건이 남아 있습니다 — AI 답의 사실성 「틀림」 판정입니다.\n\n` +
+          '확인하는 곳: 이 보고서 아래쪽 「리스크 · 사실성」 상자(화면에만 보임)에서 AI가 한 말과 등록된 사실을 견주어 보고, ' +
+          '판정이 맞으면 「원문을 확인했어요」를 누르세요. 그러면 이 주 보고서는 다시 묻지 않습니다.\n\n' +
+          '그래도 지금 인쇄 · PDF로 저장할까요?',
+      )
     )
       return
     window.print()
@@ -1331,8 +1384,27 @@ export default function PeriodicReport() {
             근거 문장에 있어, 이 절은 통째로 화면에만 둔다(종이에는 제목만 남은 빈 상자로 찍혔다 — 상용화 UI 3차 U5 · 결정 D8).
           */}
           {report.risks.length > 0 && (
-            <section className="panel warn no-print">
+            <section className="panel warn no-print" id="report-risks">
               <h3>리스크 · 사실성 — 사실과 어긋난 주장이 담긴 응답 {report.risks.length}건</h3>
+              {period === 'week' && card.hallucinationFlags.length > 0 && (
+                <p className="facts-review">
+                  {factsReviewedAt ? (
+                    <>
+                      <span className="status-pill ok">원문 확인함</span> {kstStamp(factsReviewedAt)}
+                      <button type="button" className="btn" onClick={() => markFactsReview(false)}>
+                        확인 표시 지우기
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button type="button" className="btn primary" onClick={() => markFactsReview(true)}>
+                        원문을 확인했어요
+                      </button>
+                      <span className="muted">아래 원문을 본 뒤 누르면 측정 신뢰도 점검의 「사람 확인」이 풀리고 인쇄할 때 다시 묻지 않습니다.</span>
+                    </>
+                  )}
+                </p>
+              )}
               <p className="hint no-print">
                 AI가 실제로 틀렸을 수도, 다른 브랜드에 대한 답을 이 브랜드 사실과 대조한 판정 오류일 수도 있습니다. 원문을 확인한 뒤
                 씁니다.
