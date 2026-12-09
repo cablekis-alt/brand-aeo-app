@@ -13,13 +13,15 @@ import {
   type AnswerResponse,
   type CitationChip,
 } from '../lib/answerInsights'
-import { loadQuestionAnalyses, loadQuestionBank, loadRawAnswers, type RawAnswer } from '../lib/api'
+import { loadQuestionAnalyses, loadQuestionBank, loadRanking, loadRawAnswers, type RawAnswer } from '../lib/api'
 import { resolveBankVersion } from '../lib/bankVersion'
 import { ENGINE_LABEL, weekLabel } from '../lib/format'
-import { downloadCsv } from '../lib/fileDownload'
+import { downloadBlob, downloadCsv } from '../lib/fileDownload'
 import { safeFileName } from '../lib/markdownFile'
+import { buildQuestionSheets, questionSheetFileName } from '../lib/questionSheet'
 import type { QuestionRepeatAnalysis, QuestionSpec } from '../lib/types'
 import { useWeeklyPage } from '../lib/useWeeklyPage'
+import { buildXlsx, XLSX_MIME } from '../lib/xlsxWriter'
 
 type Scope = 'unnamed' | 'named' | 'probe' | 'all'
 type ResultFilter = 'all' | 'hit' | 'miss' | 'split'
@@ -184,6 +186,49 @@ export default function Answers() {
     downloadCsv(name, answersCsv(shown, activeEngine))
   }
 
+  // 질문지 엑셀 — 이 주차를 잰 질문지 판 전체(종류 · 엔진 거르기와 무관)와 그 주 판정 · 스코어카드 · 같은 주 비교 그룹(src/lib/questionSheet.ts).
+  const [sheetBusy, setSheetBusy] = useState(false)
+  const [sheetError, setSheetError] = useState('')
+  const bankReady = bank.key === bankKey && bank.questions.length > 0
+  const exportSheet = async () => {
+    if (!tenant || !bankReady) return
+    setSheetBusy(true)
+    setSheetError('')
+    try {
+      const full = await loadQuestionBank(tenant.tenantId, bankVersion)
+      if (!full) throw new Error('질문지를 불러오지 못했습니다')
+      const ranking = await loadRanking(tenant.tenantId, weekOf).catch((e: unknown) => {
+        console.warn('비교 그룹을 불러오지 못해 엑셀에서 그 절을 뺍니다', e)
+        return null
+      })
+      const createdIso = new Date().toISOString()
+      const english = tenant.region.includes('(영어 질문)')
+      const input = {
+        brandName: tenant.brandName,
+        industry: tenant.industry,
+        region: tenant.region,
+        english,
+        bank: full,
+        weekOf,
+        analyses,
+        scorecard: history.find((h) => h.weekOf === weekOf) ?? null,
+        peers: (ranking?.cohort.peers ?? []).map((p) => ({
+          brandName: p.brandName,
+          aeoScore: p.aeoScore,
+          mentionRate: p.mentionRate,
+          self: p.tenantId === tenant.tenantId,
+        })),
+        createdIso,
+      }
+      const bytes = buildXlsx(buildQuestionSheets(input), { title: `${tenant.brandName} 질문지 ${full.version}`, createdIso })
+      downloadBlob(questionSheetFileName(input), new Blob([bytes], { type: XLSX_MIME }))
+    } catch (e) {
+      setSheetError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSheetBusy(false)
+    }
+  }
+
   if (!tenant) return null
 
   return (
@@ -201,8 +246,12 @@ export default function Answers() {
           <button type="button" className="btn" onClick={exportCsv} disabled={shown.length === 0}>
             CSV 내보내기
           </button>
+          <button type="button" className="btn" onClick={() => void exportSheet()} disabled={!bankReady || sheetBusy || loading}>
+            {sheetBusy ? '엑셀 만드는 중…' : '엑셀 질문지'}
+          </button>
         </div>
       </header>
+      {sheetError && <p className="notice" role="alert">엑셀을 만들지 못했습니다 — {sheetError}</p>}
       <p className="page-lead">
         질문 하나를 엔진들이 각각 어떻게 답했는지 나란히 봅니다. 문장·순위·출처는 저장된 판정 그대로이며, 점수의
         언급률은 <b>이름 없는 질문</b>만 셉니다.
