@@ -200,6 +200,7 @@ import { commitPostImport, listBlogPosts, PostImportError, readBlogSources, read
 import { IGNORED_MAX, IgnoredListError, listIgnored, unignoreUrls } from './postImportIgnored.js';
 import { parseUnignoreBody } from '../src/lib/postImport.js';
 import { getRunHistory, MAX_RUN_WEEKS } from './runHistory.js';
+import { previousRunAnswers } from './previousRun.js';
 import { addExternalPost, ExternalPostsError, getExternalHistory, listExternalPosts, readOtherLedgers, updateExternalPost } from './externalPosts.js';
 import {
   addPublishedPost,
@@ -2773,6 +2774,20 @@ app.get('/api/run-history/:tenantId', async (req, res) => {
     res.json(await getRunHistory(store, tenant, posts, Number.isFinite(weeks) && weeks > 0 ? Math.min(weeks, MAX_RUN_WEEKS) : 6));
   } catch (err) {
     sendPostsError(res, err);
+  }
+});
+
+// 정기진단 보고서 「직전 측정」 칸(server/previousRun.ts) — 그 주 카드 회차와 바로 앞 회차의 질문별 언급. Express 전용(웹은 404 → 칸을 뺀다).
+app.get('/api/previous-run/:tenantId/:weekOf', async (req, res) => {
+  const tenant = await findTenant(req.params.tenantId);
+  if (!tenant) {
+    res.status(404).json({ error: `tenant not found: ${req.params.tenantId}` });
+    return;
+  }
+  try {
+    res.json(await previousRunAnswers(store, tenant.tenantId, req.params.weekOf));
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 

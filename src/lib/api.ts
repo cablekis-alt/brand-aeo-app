@@ -760,6 +760,36 @@ export interface RunHistory {
   issues: string[]
 }
 
+/** 정기진단 보고서 「직전 측정」 칸 — 그 주 카드 회차와 바로 앞 회차의 질문별 언급(server/previousRun.ts와 같은 계약). */
+export interface RunAnswers {
+  weekOf: string
+  runId: string | null
+  at: string | null
+  conditions: {
+    enginesUsed: string[]
+    judgeEngine: string | null
+    judgeModel: string | null
+    modelsUsed: Record<string, string> | null
+    questionBankVersion: string | null
+    repeatsPerQuestion: number | null
+  }
+  answers: [questionId: string, engine: string, mentioned: 0 | 1][]
+}
+export interface PreviousRunResult {
+  current: RunAnswers | null
+  previous: RunAnswers | null
+  issues: string[]
+}
+
+/** 직전 회차 읽기. null은 이 환경에 기능이 없다(웹 — 라우트 404). 그 밖의 실패는 이유와 함께 throw한다. */
+export async function loadPreviousRun(tenantId: string, weekOf: string): Promise<PreviousRunResult | null> {
+  const res = await fetch(`/api/previous-run/${encodeURIComponent(tenantId)}/${encodeURIComponent(weekOf)}`)
+  const body = (await res.json().catch(() => null)) as (PreviousRunResult & { error?: string }) | null
+  if (res.status === 404 && !body?.error?.startsWith('tenant not found')) return null
+  if (!res.ok || !body || !('previous' in body)) throw new Error(body?.error || `직전 측정 기록을 읽지 못했습니다 (HTTP ${res.status})`)
+  return body
+}
+
 /** 회차 보기 읽기. null은 이 환경에 기능이 없다(웹 — 라우트 404). 그 밖의 실패는 이유와 함께 throw한다. */
 export async function loadRunHistory(tenantId: string, weeks = 6): Promise<RunHistory | null> {
   let res: Response

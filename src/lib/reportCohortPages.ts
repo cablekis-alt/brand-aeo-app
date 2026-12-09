@@ -1,4 +1,6 @@
 import type { WeeklyScorecard } from '../prompts/b8-report'
+import type { RunAnswers } from './api'
+import { compareConditions } from './comparability'
 import { textKey } from './cohortExam'
 import { ENGINE_LABEL } from './format'
 import { isScoredAgnostic } from './questionScope'
@@ -52,6 +54,8 @@ export interface PageBrand {
   unnamed: GroupStat | null
   ownedDomains: string[]
   aliases: string[]
+  /** 직전 측정에서 같은 묶음 문장의 불린 응답 수 — 견줄 수 없으면(회차 없음 · 조건 다름 · 문장이 빠짐) null. */
+  prev: Record<GroupKey, { mentioned: number; responses: number } | null>
 }
 
 export interface TopicPill {
@@ -87,6 +91,15 @@ export interface CohortPages {
   /** 이름 없는 질문에서 불린 응답 중 자사 사이트를 단 응답 — 엔진별까지. */
   ownedInMentioned: { mentioned: number; owned: number; byEngine: Record<string, { mentioned: number; owned: number }> }
   topics: Record<GroupKey, TopicPill[]>
+  /** 이 브랜드 직전 측정 — 「직전 측정」 칸 머리. 견줄 수 없으면 null. */
+  prevRun: { at: string | null; weekOf: string; bankVersion: string | null } | null
+}
+
+/** 한 브랜드의 직전 측정 — 그 회차 질문지(판이 다르면 그 판)와 함께. 없거나 못 읽었으면 null. */
+export interface PrevInput {
+  current: RunAnswers
+  previous: RunAnswers
+  bank: QuestionBank | null
 }
 
 export interface PageInput {
@@ -95,6 +108,34 @@ export interface PageInput {
   banks: Record<string, QuestionBank | null>
   analyses: Record<string, QuestionRepeatAnalysis[] | null>
   tenants: { tenantId: string; aliases: string[]; ownedDomains: string[] }[]
+  /** 브랜드별 직전 측정(설치본만 — 웹은 비어 있다). */
+  previous?: Record<string, PrevInput | null>
+}
+
+type Conditions = RunAnswers['conditions']
+const asCard = (c: Conditions, weekOf: string) => ({ ...c, weekOf, modelsUsed: c.modelsUsed ?? undefined }) as unknown as Parameters<typeof compareConditions>[0]
+
+/**
+ * 직전 측정의 묶음별 불린 응답 수. 엔진 · 판정 · 모델 · 반복이 하나라도 다르면 견주지 않는다(같은 조건 규칙 — comparability.ts). 질문지
+ * 판은 달라도 된다 — 대신 그 묶음 문장이 직전 회차 질문지에 모두 있어야 한다(2026-12-09 결정: 손 보고서가 v3 · v4의 같은 공통 22문항을 견줬다).
+ */
+function prevCounts(p: PrevInput | null | undefined, keys: Record<GroupKey, Set<string>>): Record<GroupKey, { mentioned: number; responses: number } | null> {
+  const none = { common: null, dedicated: null }
+  if (!p || !p.bank) return none
+  const diffs = compareConditions(asCard(p.previous.conditions, p.previous.weekOf), asCard(p.current.conditions, p.current.weekOf)).filter(
+    (d) => d.dimension !== '질문지',
+  )
+  if (diffs.length > 0) return none
+  const textOf = new Map((p.bank.questions as QuestionSpec[]).filter(isScoredAgnostic).map((q) => [q.questionId, textKey(q.text)]))
+  const out: Record<GroupKey, { mentioned: number; responses: number } | null> = { common: null, dedicated: null }
+  for (const g of ['common', 'dedicated'] as const) {
+    if (keys[g].size === 0) continue
+    const rows = p.previous.answers.filter(([id]) => keys[g].has(textOf.get(id) ?? ''))
+    const covered = new Set(rows.map(([id]) => textOf.get(id)))
+    if (covered.size !== keys[g].size) continue
+    out[g] = { mentioned: rows.filter((r) => r[2] === 1).length, responses: rows.length }
+  }
+  return out
 }
 
 const GROUP_LABEL: Record<GroupKey, string> = { common: '공통 질문', dedicated: '전용 질문' }
@@ -190,6 +231,11 @@ export function buildCohortPages(input: PageInput): CohortPages | null {
       unnamed,
       ownedDomains: t?.ownedDomains ?? [],
       aliases: t?.aliases ?? [],
+      prev: (() => {
+        const c = prevCounts(input.previous?.[r.tenantId], keys)
+        // 이번 값이 없는 묶음은 직전 값도 싣지 않는다(견줄 짝이 없다).
+        return { common: common ? c.common : null, dedicated: dedicated ? c.dedicated : null }
+      })(),
     }
   })
   const self = brands.find((b) => b.isSelf)
@@ -235,6 +281,14 @@ export function buildCohortPages(input: PageInput): CohortPages | null {
     named,
     ownedInMentioned: { mentioned: om, owned: oo, byEngine: ownedByEngine },
     topics,
+    prevRun:
+      (self.prev.common || self.prev.dedicated) && input.previous?.[card.tenantId]
+        ? {
+            at: input.previous[card.tenantId]!.previous.at,
+            weekOf: input.previous[card.tenantId]!.previous.weekOf,
+            bankVersion: input.previous[card.tenantId]!.previous.conditions.questionBankVersion,
+          }
+        : null,
   }
 }
 
@@ -462,6 +516,14 @@ export function groupPageText(pages: CohortPages, key: GroupKey): GroupPageText 
     )
     if (s.avgRank !== null && leadStat.avgRank !== null)
       lines.push(`불렸을 때 평균 추천 순위 — ${pages.self.brandName} ${rankText(s.avgRank)} · ${lead.brandName} ${rankText(leadStat.avgRank)} (작을수록 첫 추천에 가까움).`)
+  }
+  // 직전 측정과 견주기 — 이 브랜드와 이번에 많이 불린 곳 두 곳까지(같은 응답 수일 때만 「a → b」).
+  const pairs = [pages.self, ...[...others].sort((a, b) => pick(b)!.mentioned - pick(a)!.mentioned)]
+    .filter((b, i, arr) => arr.indexOf(b) === i)
+    .filter((b) => b.prev[key] && b.prev[key]!.responses === pick(b)!.responses)
+    .slice(0, 3)
+  if (pages.self.prev[key] && pairs.length > 0) {
+    lines.push(`직전 측정과 견주면 — ${pairs.map((b) => `${b.brandName} ${b.prev[key]!.mentioned} → ${pick(b)!.mentioned}`).join(', ')}답.`)
   }
   return { title, lines }
 }

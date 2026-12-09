@@ -267,5 +267,36 @@ eq('이 브랜드 질문지 없으면 null', buildCohortPages({ ...base, banks: 
   eq('경쟁사 기록 못 읽음 — 그 곳은 null', p4?.brands.find((b) => b.tenantId === 'c')?.unnamed ?? null, null)
 }
 
+// 직전 측정 — 조건이 같으면 묶음 문장으로 센다(질문지 판은 달라도 됨), 조건이 다르거나 문장이 빠지면 null
+{
+  const cond = { enginesUsed: ['openai', 'gemini'], judgeEngine: 'claude', judgeModel: 'm1', modelsUsed: null, questionBankVersion: 'v1', repeatsPerQuestion: 1 }
+  const run = (weekOf: string, c: typeof cond, answers: [string, string, 0 | 1][]) => ({ weekOf, runId: 'r', at: '2026-12-08T11:43:00.000Z', conditions: c, answers })
+  // 직전 회차는 v0 질문지 — 공통 2문장은 같고(id는 다름), 전용은 한 문장만 같다.
+  const v0 = bank([
+    q('o-c1', 'Where to stay in Seoul?', { cohortShared: true }),
+    q('o-c2', 'How to get around Seoul?', { cohortShared: true }),
+    q('o-d1', 'Best hotel with a night view'),
+    q('o-dx', 'An old question that was replaced'),
+  ])
+  const prevAnswers: [string, string, 0 | 1][] = [
+    ['o-c1', 'openai', 1], ['o-c1', 'gemini', 1], ['o-c2', 'openai', 0], ['o-c2', 'gemini', 0],
+    ['o-d1', 'openai', 1], ['o-d1', 'gemini', 0], ['o-dx', 'openai', 1], ['o-dx', 'gemini', 1],
+  ]
+  const prevSelf = { current: run('2026-W50', cond, []), previous: run('2026-W50', { ...cond, questionBankVersion: 'v0' }, prevAnswers), bank: v0 }
+  const p5 = buildCohortPages({ ...base, previous: { self: prevSelf, b: null } })!
+  eq('직전 — 공통 2/4(판이 달라도 문장이 같음)', p5.self.prev.common, { mentioned: 2, responses: 4 })
+  eq('직전 — 전용은 문장이 빠져 null', p5.self.prev.dedicated, null)
+  eq('직전 — 기록 없는 경쟁사 null', p5.brands.find((x) => x.tenantId === 'b')!.prev.common, null)
+  eq('직전 — 머리 정보', p5.prevRun, { at: '2026-12-08T11:43:00.000Z', weekOf: '2026-W50', bankVersion: 'v0' })
+  eq('직전 — 견주기 문장', groupPageText(p5, 'common').lines.at(-1), '직전 측정과 견주면 — 가나호텔 2 → 1답.')
+  const p6 = buildCohortPages({ ...base, previous: { self: { ...prevSelf, previous: { ...prevSelf.previous, conditions: { ...prevSelf.previous.conditions, judgeModel: 'm2' } } } } })!
+  eq('직전 — 판정 모델이 다르면 null', p6.self.prev.common, null)
+  eq('직전 — 견줄 수 없으면 머리 정보 없음', p6.prevRun, null)
+  const p7 = buildCohortPages({ ...base, previous: { self: { ...prevSelf, previous: { ...prevSelf.previous, conditions: { ...prevSelf.previous.conditions, enginesUsed: ['openai'] } } } } })!
+  eq('직전 — 엔진이 다르면 null', p7.self.prev.common, null)
+  eq('직전 — 질문지를 못 읽으면 null', buildCohortPages({ ...base, previous: { self: { ...prevSelf, bank: null } } })!.self.prev.common, null)
+  eq('직전 — 없으면 견주기 문장 없음', groupPageText(pages!, 'common').lines.some((l) => l.startsWith('직전')), false)
+}
+
 console.log(failed ? `실패 ${failed}건 / 통과 ${passed}건` : `모두 통과 (${passed}건)`)
 if (failed) process.exit(1)

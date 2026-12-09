@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { WeeklyScorecard } from '../prompts/b8-report'
 import { weekLabel } from '../lib/format'
+import { kstStamp } from '../lib/runTrend'
 import {
   coverText,
   defaultCoverTitle,
@@ -120,8 +121,29 @@ function Pills({ pills }: { pills: TopicPill[] }) {
 }
 
 
-function GroupPage({ pages, gkey, eyebrow }: { pages: CohortPages; gkey: GroupKey; eyebrow: string }) {
+/** 직전 측정 칸 — 불린 응답 수와 이번과의 차(응답 수가 같을 때만). */
+function PrevCell({ prev, now }: { prev: { mentioned: number; responses: number } | null; now: GroupStat | null }) {
+  if (!prev || !now) return <span className="muted">—</span>
+  if (prev.responses !== now.responses) {
+    return (
+      <span className="num">
+        {prev.mentioned}/{prev.responses}
+      </span>
+    )
+  }
+  const d = now.mentioned - prev.mentioned
+  return (
+    <span className="num">
+      {prev.mentioned}
+      <span className={`rcp-delta ${d > 0 ? 'up' : d < 0 ? 'down' : 'same'}`}>{d > 0 ? `▲${d}` : d < 0 ? `▼${-d}` : '='}</span>
+    </span>
+  )
+}
+
+function GroupPage({ pages, card, gkey, eyebrow }: { pages: CohortPages; card: WeeklyScorecard; gkey: GroupKey; eyebrow: string }) {
   const g = pages.groups[gkey]!
+  const showPrev = pages.self.prev[gkey] !== null && pages.prevRun !== null
+  const prevBank = pages.prevRun?.bankVersion && pages.prevRun.bankVersion !== card.questionBankVersion ? pages.prevRun.bankVersion : null
   const text = groupPageText(pages, gkey)
   const pick = (b: PageBrand) => b.groups[gkey]
   const rows = [...pages.brands].sort((a, b) => {
@@ -148,6 +170,15 @@ function GroupPage({ pages, gkey, eyebrow }: { pages: CohortPages; gkey: GroupKe
               <th className="r">평균 순위</th>
               <th className="r">1순위 답</th>
               <th className="r">자사 인용 답</th>
+              {showPrev && (
+                <th className="r">
+                  직전 측정
+                  <span className="rcp-th-sub">
+                    {pages.prevRun!.at ? kstStamp(pages.prevRun!.at) : weekLabel(pages.prevRun!.weekOf)}
+                    {prevBank ? ` · 질문지 ${prevBank}` : ''}
+                  </span>
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -167,6 +198,11 @@ function GroupPage({ pages, gkey, eyebrow }: { pages: CohortPages; gkey: GroupKe
                   <td className="r num">{s ? rankText(s.avgRank).replace('위', '') : '—'}</td>
                   <td className="r num">{s ? s.firstRank : '—'}</td>
                   <td className="r num">{s ? s.owned : '—'}</td>
+                  {showPrev && (
+                    <td className="r">
+                      <PrevCell prev={b.prev[gkey]} now={s} />
+                    </td>
+                  )}
                 </tr>
               )
             })}
@@ -176,6 +212,8 @@ function GroupPage({ pages, gkey, eyebrow }: { pages: CohortPages; gkey: GroupKe
       <p className="rcp-legend">
         {g.questions}문항 × 엔진 {pages.engines.length}곳. 엔진 칸 = 엔진별 불린 답 수. 1순위 답 = 첫 추천으로 나온 답. 자사 인용 답 = 그 곳 공식 사이트를
         출처로 단 답. — = 이 질문을 받지 않았거나 기록을 읽지 못함.
+        {showPrev &&
+          ` 직전 측정 = 같은 ${g.questions}문항을 같은 엔진 · 판정 · 모델로 잰 바로 앞 회차의 불린 답 수(▲▼ = 이번과의 차${prevBank ? ', 질문지 판은 달라도 이 묶음 문장은 같음' : ''}) — 기록이 없거나 조건이 다른 곳은 —.`}
       </p>
       <div className="rcp-cards two">
         <div className="rcp-card info">
@@ -451,8 +489,8 @@ export default function ReportCohortPages({ pages, card, prevBankVersion }: { pa
       </section>
 
       {/* 4쪽 · 공통 질문, 5쪽 · 전용 질문 */}
-      <GroupPage pages={pages} gkey="common" eyebrow={groups.dedicated ? `2. 공통 질문 · 비교 그룹 ${groups.common!.questions}문항` : '2. 이름 없는 질문'} />
-      {groups.dedicated && <GroupPage pages={pages} gkey="dedicated" eyebrow={`3. 전용 질문 · ${groups.dedicated.questions}문항`} />}
+      <GroupPage pages={pages} card={card} gkey="common" eyebrow={groups.dedicated ? `2. 공통 질문 · 비교 그룹 ${groups.common!.questions}문항` : '2. 이름 없는 질문'} />
+      {groups.dedicated && <GroupPage pages={pages} card={card} gkey="dedicated" eyebrow={`3. 전용 질문 · ${groups.dedicated.questions}문항`} />}
     </div>
   )
 }

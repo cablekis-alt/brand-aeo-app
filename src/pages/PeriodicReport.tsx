@@ -23,6 +23,7 @@ import {
   loadCitationSources,
   loadEeat,
   loadQuestionAnalyses,
+  loadPreviousRun,
   loadQuestionBank,
   loadScorecards,
   loadSiteScores,
@@ -56,7 +57,7 @@ import { ENGINE_LABEL, measureConditionParts, measureConditionText, weekLabel } 
 import { useScorecards } from '../lib/useScorecards'
 import { useWeekSelection } from '../lib/useWeekSelection'
 import { useWeeklyData } from '../lib/useWeeklyData'
-import { buildCohortPages } from '../lib/reportCohortPages'
+import { buildCohortPages, type PrevInput } from '../lib/reportCohortPages'
 import { buildPeriodicReport, PRIORITY_LABEL, scoreBreakdown, STATUS_LABEL, weightTagText, type ScorePartKey } from '../lib/b9-report'
 import { citationDetail, citationsReady, mentionDetail, pct1, reportTileCounts, roundedPoints } from '../lib/reportTiles'
 import type { EeatAnalysis } from '../prompts/b6-eeat'
@@ -383,6 +384,8 @@ export default function PeriodicReport() {
     analyses: Record<string, QuestionRepeatAnalysis[] | null>
     /** 경쟁사까지 넣은 브랜드 목록 — 앞 쪽 「비교 대상」의 공식 사이트 · 별칭. 못 읽으면 null(화면의 고객 목록으로 대신). */
     allTenants: TenantSummary[] | null
+    /** 브랜드별 직전 측정(이 브랜드 포함) — 앞 쪽 「직전 측정」 칸. 웹 · 회차 기록 없음 · 못 읽음이면 null. */
+    previous: Record<string, PrevInput | null>
     error: string | null
   } | null>(null)
   useEffect(() => {
@@ -413,11 +416,30 @@ export default function PeriodicReport() {
         console.warn('[report] 경쟁사 목록을 읽지 못했습니다', err)
         return null
       })
-      return { members, banks: Object.fromEntries(banks), analyses: Object.fromEntries(analyses), allTenants }
+      // 직전 측정 — 브랜드마다 그 주 카드 회차와 바로 앞 회차. 질문지 판이 다르면 그 판 질문지도 읽는다(묶음 문장을 맞추려고).
+      const bankCache = new Map<string, Promise<QuestionBank | null>>()
+      const bankOf = (tenantId: string, version: string | null) => {
+        const k = `${tenantId}|${version ?? ''}`
+        if (!bankCache.has(k)) bankCache.set(k, loadQuestionBank(tenantId, version ?? undefined).catch(() => null))
+        return bankCache.get(k)!
+      }
+      const previous = await Promise.all(
+        [card, ...members].map(async (c) => {
+          try {
+            const r = await loadPreviousRun(c.tenantId, c.weekOf)
+            if (!r?.current || !r.previous) return [c.tenantId, null] as const
+            return [c.tenantId, { current: r.current, previous: r.previous, bank: await bankOf(c.tenantId, r.previous.conditions.questionBankVersion) }] as const
+          } catch (err) {
+            console.warn(`[report] ${c.tenantId} 직전 측정을 읽지 못했습니다`, err)
+            return [c.tenantId, null] as const
+          }
+        }),
+      )
+      return { members, banks: Object.fromEntries(banks), analyses: Object.fromEntries(analyses), allTenants, previous: Object.fromEntries(previous) }
     }
     load().then(
       (data) => alive && setCohortData({ key, ...data, error: null }),
-      (err: unknown) => alive && setCohortData({ key, members: [], banks: {}, analyses: {}, allTenants: null, error: err instanceof Error ? err.message : String(err) }),
+      (err: unknown) => alive && setCohortData({ key, members: [], banks: {}, analyses: {}, allTenants: null, previous: {}, error: err instanceof Error ? err.message : String(err) }),
     )
     return () => {
       alive = false
@@ -446,6 +468,7 @@ export default function PeriodicReport() {
             banks: { ...cohortLoaded.banks, [card.tenantId]: evidence.bank },
             analyses: { ...cohortLoaded.analyses, [card.tenantId]: evidence.analyses },
             tenants: cohortLoaded.allTenants ?? tenants,
+            previous: cohortLoaded.previous,
           })
         : null,
     [period, card, cohort, cohortLoaded, evidence, tenants],
