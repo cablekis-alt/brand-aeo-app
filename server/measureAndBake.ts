@@ -7,6 +7,7 @@ import { MAX_AUTO_COHORT, selectCohortTargets } from './cohortPlan.js';
 import { reconcileCohortRanks } from './cohortRank.js';
 import { mapWithConcurrency } from './concurrency.js';
 import { inferCompetitors } from './brandInference.js';
+import { defaultCompetitorReach } from '../src/lib/brandMarket.js';
 import { appendLocalMeasure } from './localMeasureLog.js';
 import { resetJudgeHealth } from './engines/index.js';
 import { CollectionError } from './engineExhaustion.js';
@@ -466,7 +467,21 @@ async function measureAndBakeRun(
   if (!tenant.cohortOnly && !options.selfOnly) {
     // 1) 경쟁사가 비어 있으면 CI 러너·로컬(=LLM 정상)에서 자동 추론해 채운다.
     if (!tenant.competitors?.length) {
-      const inferred = await inferCompetitors(tenant.brandName, tenant.industry, tenant.region).catch(() => []);
+      // 영어로 재는 브랜드는 해외판 추천으로 찾는다 — 한국판은 한국어 이름 · 한국 지역으로 찾아 해외 브랜드에 엉뚱한 곳을 준다(2026-12-08).
+      // 지역 꼬리표 「(영어 질문)」은 떼고, 경쟁 범위는 업종으로 고른 기본값(등록 화면과 같음)을 쓴다.
+      const inferred = await (tenant.questionLanguage === 'en'
+        ? inferCompetitors(
+            tenant.brandName,
+            tenant.industry,
+            tenant.region.replace(/\s*\(영어 질문\)$/, ''),
+            'local',
+            '',
+            'intl',
+            defaultCompetitorReach(tenant.industry),
+            tenant.ownedDomains?.[0] ?? '',
+          )
+        : inferCompetitors(tenant.brandName, tenant.industry, tenant.region)
+      ).catch(() => []);
       if (inferred.length) {
         tenant = normalizeTenantDraft({
           ...tenant,

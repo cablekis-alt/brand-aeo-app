@@ -1087,6 +1087,29 @@
   background: var(--info-soft);
   border-color: transparent;
 }
+.place-alias {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.place-alias-toggle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  cursor: pointer;
+}
+.comp-reach {
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.comp-reach legend {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
 .onboard-check-needed {
   margin: 0;
   padding: 8px 12px;

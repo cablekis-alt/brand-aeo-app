@@ -6,7 +6,18 @@ import { extractPage } from '../lib/aeo/extractPage'
 import { fetchPage } from '../lib/aeo/fetchPage'
 import { parsePublicHttpUrl } from '../lib/aeo/netGuard'
 import { fetchFactCandidatesFor, inferBrandAliases, measureErrorText, measureTenantAll, type FactCandidate } from '../lib/api'
-import { detectBrandMarket, hasHangul, marketLabel, ogLocaleFromHtml, type BrandMarket, type InferMarket } from '../lib/brandMarket'
+import {
+  COMPETITOR_REACH,
+  defaultCompetitorReach,
+  detectBrandMarket,
+  hasHangul,
+  isPlaceBrandIndustry,
+  marketLabel,
+  ogLocaleFromHtml,
+  type BrandMarket,
+  type CompetitorReach,
+  type InferMarket,
+} from '../lib/brandMarket'
 import { isAddressLike, isDomainLike, scopeLabel } from '../lib/brandVariant'
 import { MEASURING_NOTE, useMeasureClaim, useMeasureStatus } from '../lib/measureStatus'
 import { durationText, groupMeasureRuns, recentRunDurations } from '../lib/measureRuns'
@@ -92,6 +103,8 @@ function locationClues(plain: string): string {
 type FieldKey = 'brandName' | 'domain' | 'industry' | 'region' | 'address'
 type FieldSource = 'page' | 'search' | 'typed'
 const SOURCE_LABEL: Record<FieldSource, string> = { page: '페이지에서', search: 'AI 추론', typed: '직접 입력' }
+
+const reachTitle = (r: CompetitorReach) => COMPETITOR_REACH.find((x) => x.id === r)?.title ?? r
 
 function SourceTag({ src }: { src?: FieldSource }) {
   if (!src) return null
@@ -360,6 +373,12 @@ export default function BrandOnboarding() {
   const [market, setMarket] = useState<BrandMarket | null>(null)
   const [langTouched, setLangTouched] = useState(false)
   const [fieldSrc, setFieldSrc] = useState<Partial<Record<FieldKey, FieldSource>>>({})
+  // 해외 브랜드 경쟁 범위(같은 도시 · 같은 나라 · 다른 나라 포함) — 업종으로 기본값을 고르고, 사람이 고르면 그 뒤로는 덮어쓰지 않는다.
+  const [compReach, setCompReach] = useState<CompetitorReach>('city')
+  const [reachTouched, setReachTouched] = useState(false)
+  // 해외 브랜드의 도시 · 나라 이름(Tallinn) — 별칭 찾기가 따로 돌려준다. 체크 칸을 켰을 때만 별칭으로 등록한다(기본 끔).
+  const [placeNames, setPlaceNames] = useState<string[]>([])
+  const [placeAliasOn, setPlaceAliasOn] = useState(false)
   const markSrc = (k: FieldKey, src: FieldSource) => setFieldSrc((prev) => (prev[k] === src ? prev : { ...prev, [k]: src }))
   const [buyer, setBuyer] = useState('')
   const [scopeTouched, setScopeTouched] = useState(false)
@@ -917,13 +936,6 @@ export default function BrandOnboarding() {
   ) {
     if (!name || !industryVal) return
     if (skipIfFilled && competitorsRaw.trim()) return
-    // 경쟁사 추론은 아직 한국 시장 기준이다(한국어 이름 · 같은 시군구 · 「국내」) — 해외 브랜드에 돌리면 한국 관광공사 같은 엉뚱한
-    // 곳이 나온다(2026-12-08 실측). 해외판 경쟁사 추천이 들어가기 전까지는 직접 입력을 안내한다.
-    if (intl) {
-      setCompMode('manual')
-      setCompMsg('해외 브랜드는 경쟁사 자동 추천을 아직 지원하지 않습니다 — 경쟁 브랜드의 영어 공식 이름과 도메인을 직접 입력해 주세요.')
-      return
-    }
     // 처음 채울 때도 함께 측정하는 수까지만 — 6번째부터는 측정하지 않는 「대기」가 된다.
     const fill = (list: { name: string; domain?: string }[]) =>
       setCompetitorsRaw(
@@ -932,6 +944,29 @@ export default function BrandOnboarding() {
           .map((c) => (c.domain ? `${c.name}, ${c.domain}` : c.name))
           .join('\n'),
       )
+    // 해외 브랜드 — 한국판 추천(한국어 이름 · 같은 시군구 · 「국내」)을 쓰면 한국 관광공사 같은 엉뚱한 곳이 나온다(2026-12-08).
+    // 경쟁 범위를 붙여 해외판으로 묻는다. 영어 회상은 Vercel 리전 문제가 없어 배포에서도 CI를 거치지 않고 바로 부른다.
+    if (intl) {
+      const reach = reachTouched ? compReach : defaultCompetitorReach(industryVal)
+      if (!reachTouched) setCompReach(reach)
+      try {
+        setCompMsg(`경쟁사 추론 중… (${reachTitle(reach)} · 영어 공식 이름)`)
+        const r = await fetch('/api/infer?kind=competitors', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ brandName: name, industry: industryVal, region: regionVal, domain: domainVal, market: 'intl', reach, ...scope }),
+        })
+        const list = r.ok ? ((await r.json()) as { name: string; domain?: string }[]) : []
+        if (Array.isArray(list) && list.length) {
+          fill(list)
+          setCompMsg(`✓ 경쟁사 ${Math.min(list.length, COMPETITOR_MEASURED_MAX)}곳 자동 추천됨(${reachTitle(reach)}) — 경쟁 범위를 바꾸면 다시 찾습니다.`)
+        } else setCompMsg('경쟁사 자동 추론 결과가 없습니다 — 영어 공식 이름과 도메인을 직접 입력하세요.')
+      } catch (err) {
+        console.error('[BrandOnboarding] 해외 경쟁사 추론 실패', err)
+        setCompMsg(null)
+      }
+      return
+    }
     if (addrLookupOn) {
       // 로컬 — 그라운딩 추론이 동기로 동작한다.
       try {
@@ -1062,6 +1097,9 @@ export default function BrandOnboarding() {
     setQuestionLanguage('ko')
     setLangTouched(false)
     setMarket(null)
+    setReachTouched(false)
+    setPlaceNames([])
+    setPlaceAliasOn(false)
     setFieldSrc({ brandName: 'typed' })
     setCompMode('auto')
     setBuyer('')
@@ -1230,7 +1268,12 @@ export default function BrandOnboarding() {
     brandName: brandName.trim(),
     // 브랜드명은 항상 첫 별칭. 추론·직접 입력분을 뒤에 붙인다(중복 제거는 sanitize가 한다).
     aliases: brandName.trim()
-      ? [brandName.trim(), ...aliases.filter((a) => a.trim() && a.trim() !== brandName.trim())]
+      ? [
+          brandName.trim(),
+          ...[...aliases, ...(market?.foreign && placeAliasOn ? placeNames : [])].filter(
+            (a, i, all) => a.trim() && a.trim() !== brandName.trim() && all.indexOf(a) === i,
+          ),
+        ]
       : [],
     ownedDomains: domain ? [domain] : [],
     industry: industry.trim(),
@@ -1316,9 +1359,14 @@ export default function BrandOnboarding() {
   }
 
   // 같은 업종·지역 경쟁사를 Gemini로 추천해 경쟁사 칸에 병합한다. 도메인은 백엔드에서 DNS 검증된 것만 온다.
-  async function suggestCompetitors() {
+  async function suggestCompetitors(reachOverride?: CompetitorReach) {
+    const reach = reachOverride ?? compReach
     setSuggestingComp(true)
-    setCompMsg('경쟁사를 추론하는 중… (웹검색·도메인 확인, 십여 초)')
+    setCompMsg(
+      market?.foreign
+        ? `경쟁사를 추론하는 중… (${reachTitle(reach)} · 영어 공식 이름, 십여 초)`
+        : '경쟁사를 추론하는 중… (웹검색·도메인 확인, 십여 초)',
+    )
     try {
       const res = await fetch('/api/infer?kind=competitors', {
         method: 'POST',
@@ -1329,6 +1377,8 @@ export default function BrandOnboarding() {
           region: effectiveRegion,
           marketScope,
           buyer: marketScope === 'b2b' ? buyer.trim() : '',
+          // 해외 브랜드는 경쟁 범위를 붙여 해외판으로 찾는다(서버 inferIntlCompetitors).
+          ...(market?.foreign ? { market: 'intl', reach, domain: domain.trim() } : {}),
         }),
       })
       setScopeChangedAfterComp(false)
@@ -1875,11 +1925,18 @@ export default function BrandOnboarding() {
                 onClick={async () => {
                   setFindingAliases(true)
                   try {
-                    const found = await inferBrandAliases(brandName.trim(), industry.trim(), region.trim(), domain)
+                    const found = await inferBrandAliases(
+                      brandName.trim(),
+                      industry.trim(),
+                      region.trim(),
+                      domain,
+                      market?.foreign ? 'intl' : 'kr',
+                    )
                     if (found) {
                       // 브랜드명은 등록 시 어차피 맨 앞에 붙으므로 여기서는 뺀다.
-                      const rest = found.filter((a) => a.trim() && a.trim() !== brandName.trim())
+                      const rest = found.aliases.filter((a) => a.trim() && a.trim() !== brandName.trim())
                       setAliases((prev) => [...new Set([...prev, ...rest])])
+                      setPlaceNames(found.placeNames)
                     }
                   } finally {
                     setFindingAliases(false)
@@ -1910,6 +1967,22 @@ export default function BrandOnboarding() {
               자동으로 걸러집니다.
             </span>
           </label>
+          {market?.foreign && placeNames.length > 0 && (
+            <div className="field span2 place-alias">
+              <label className="place-alias-toggle">
+                <input type="checkbox" checked={placeAliasOn} onChange={(e) => setPlaceAliasOn(e.target.checked)} />
+                <span>
+                  도시 · 나라 이름(<b>{placeNames.join(', ')}</b>)도 이 브랜드 언급으로 보기
+                </span>
+              </label>
+              <span className="hint">
+                켜면 AI 답변이 이 도시를 말할 때마다 언급으로 셉니다.
+                {isPlaceBrandIndustry(industry)
+                  ? ' 관광청처럼 도시 자체를 알리는 곳은 답변이 기관 이름 대신 도시 이름으로 부르는 일이 많아 켜는 편이 맞을 수 있습니다. 경쟁사도 같은 기준으로 맞추세요.'
+                  : ' 도시 안의 한 업체라면 끄세요 — 같은 도시의 경쟁사 문장까지 우리 언급이 됩니다.'}
+              </span>
+            </div>
+          )}
           <label className="field span2">
             <span>
               주소 (Fact Graph · 선택) <SourceTag src={fieldSrc.address} />
@@ -2018,6 +2091,33 @@ export default function BrandOnboarding() {
 
       <StageShell id="stage-4" code="4" title="경쟁사" status={s4}>
         <div className="field">
+          {market?.foreign && (
+            <fieldset className="scope-pick comp-reach">
+              <legend>
+                경쟁 범위 <span className="hint">해외 브랜드는 누구와 견줄지 따로 고릅니다. 바꾸면 경쟁사를 다시 찾습니다.</span>
+              </legend>
+              <div className="lang-pick" role="radiogroup" aria-label="경쟁 범위">
+                {COMPETITOR_REACH.map((r) => (
+                  <label key={r.id} className={`lang-option${compReach === r.id ? ' on' : ''}`}>
+                    <input
+                      type="radio"
+                      name="competitor-reach"
+                      checked={compReach === r.id}
+                      disabled={suggestingComp}
+                      onChange={() => {
+                        setCompReach(r.id)
+                        setReachTouched(true)
+                        if (compMode === 'auto' && canSuggestComp) void suggestCompetitors(r.id)
+                      }}
+                    />
+                    <span>
+                      <b>{r.title}</b> <span className="hint">{r.desc}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
           <div className="lang-pick comp-mode" role="radiogroup" aria-label="경쟁사 정하는 방법">
             {(
               [
@@ -2055,7 +2155,7 @@ export default function BrandOnboarding() {
                 <button
                   type="button"
                   className="ghost"
-                  onClick={suggestCompetitors}
+                  onClick={() => void suggestCompetitors()}
                   disabled={!canSuggestComp || suggestingComp}
                   title={canSuggestComp ? '' : '브랜드명·업종을 먼저 채우세요'}
                 >
@@ -2071,7 +2171,7 @@ export default function BrandOnboarding() {
                   <button
                     type="button"
                     className="ghost"
-                    onClick={suggestCompetitors}
+                    onClick={() => void suggestCompetitors()}
                     disabled={!canSuggestComp || suggestingComp}
                     title={canSuggestComp ? '' : '브랜드명·업종을 먼저 채우세요'}
                   >

@@ -181,3 +181,30 @@ export function detectBrandMarket(s: MarketSignals): BrandMarket {
 export function marketLabel(m: BrandMarket): string {
   return `${m.countryKo || (m.foreign ? '해외' : '한국')} · ${m.reason}`
 }
+
+/**
+ * 해외 브랜드의 경쟁 범위 — 한국 브랜드의 시장 범위(지역형 · 전국형 · B2B형)는 「국내」= 한국이라 해외 브랜드에 맞지 않는다.
+ * 탈린 관광청의 경쟁 상대는 같은 도시에도, 한국에도 없고 다른 나라 도시들이다(2026-12-08 실측).
+ */
+export type CompetitorReach = 'city' | 'country' | 'global'
+
+export const COMPETITOR_REACH: { id: CompetitorReach; title: string; desc: string }[] = [
+  { id: 'city', title: '같은 도시', desc: '같은 도시의 같은 업종(병원 · 식당 · 호텔)' },
+  { id: 'country', title: '같은 나라', desc: '그 나라 안의 같은 업종 브랜드' },
+  { id: 'global', title: '다른 나라 포함', desc: '여행자 · 고객이 견주는 다른 나라 브랜드(관광청 · 항공 · 호텔 체인)' },
+]
+
+export function competitorReachOf(v: unknown): CompetitorReach {
+  return v === 'country' || v === 'global' ? v : 'city'
+}
+
+/** 업종으로 고른 기본값 — 사람이 바꿀 수 있다. 도시 · 나라를 마케팅하는 곳과 여러 나라에서 파는 곳은 다른 나라와 견준다. */
+export function defaultCompetitorReach(industry: string): CompetitorReach {
+  if (/관광|여행|도시\s*마케팅|컨벤션|항공|호텔\s*체인|크루즈/.test(industry)) return 'global'
+  return 'city'
+}
+
+/** 도시 · 나라 이름 별칭을 둘지 안내할 업종 — 이런 곳은 AI 답변이 기관 이름 대신 도시 이름으로 부르는 일이 많다. */
+export function isPlaceBrandIndustry(industry: string): boolean {
+  return /관광|도시\s*마케팅|컨벤션/.test(industry)
+}

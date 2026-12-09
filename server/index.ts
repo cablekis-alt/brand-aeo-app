@@ -7,13 +7,13 @@ import { packagedDataMode } from './appPaths.js';
 import { seedFirstRunIfEmpty } from './seedFirstRun.js';
 import { runBrandUnify } from './brandUnify.js';
 import { collectPage } from './aeo/collectPage.js';
-import { inferAddressViaSearch, inferAliases, inferBrandFields, inferBrandFromDomain, inferBrandFromName, inferCompetitors, inferMarketScope, inferQuestionProfile } from './brandInference.js';
+import { inferAddressViaSearch, inferAliases, inferBrandFields, inferBrandFromDomain, inferBrandFromName, inferCompetitors, inferIntlAliases, inferMarketScope, inferQuestionProfile } from './brandInference.js';
 import { normalizeTenantScope, writeTenantScope } from './tenantScopeStore.js';
 import { readPublishSettings, updatePublishSettings } from './publishSettingsStore.js';
 import { createExtraArticle, ExtraArticlesError, patchExtraArticle, readExtraArticles } from './extraArticles.js';
 import { checkProbeAction, readProbePlan, writerGroupOf } from './probePlanStore.js';
 import { normalizePublishSettings } from '../src/lib/publishSettings.js';
-import { inferMarketOf } from '../src/lib/brandMarket.js';
+import { competitorReachOf, inferMarketOf } from '../src/lib/brandMarket.js';
 import { MARKET_SCOPES, type MarketScope } from '../src/prompts/types.js';
 import { fetchAiReferrals } from './gaReferrals.js';
 import { ciSyncEnabled, describeRepo, syncFromCi } from './ciSync.js';
@@ -3364,7 +3364,9 @@ app.post('/api/infer', async (req, res) => {
       const scopeRaw = typeof req.body?.marketScope === 'string' ? req.body.marketScope : '';
       const marketScope: MarketScope = (MARKET_SCOPES as string[]).includes(scopeRaw) ? (scopeRaw as MarketScope) : 'local';
       const buyer = typeof req.body?.buyer === 'string' ? req.body.buyer : '';
-      res.json(await inferCompetitors(brandName, industry, region, marketScope, buyer));
+      const market = inferMarketOf(req.body?.market);
+      const domain = typeof req.body?.domain === 'string' ? req.body.domain : '';
+      res.json(await inferCompetitors(brandName, industry, region, marketScope, buyer, market, competitorReachOf(req.body?.reach), domain));
       return;
     }
     if (kind === 'scope') {
@@ -3435,6 +3437,11 @@ app.post('/api/infer', async (req, res) => {
       const industry = typeof req.body?.industry === 'string' ? req.body.industry : '';
       const region = typeof req.body?.region === 'string' ? req.body.region : '';
       const domain = typeof req.body?.domain === 'string' ? req.body.domain : '';
+      // 해외 브랜드는 영어 답변의 표기와 도시 이름(placeNames — 별칭에 넣을지는 화면 체크 칸)을 따로 돌려준다.
+      if (inferMarketOf(req.body?.market) === 'intl') {
+        res.json(await inferIntlAliases(brandName, industry, region, domain));
+        return;
+      }
       res.json({ aliases: await inferAliases(brandName, industry, region, domain) });
       return;
     }

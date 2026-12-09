@@ -242,17 +242,21 @@ export async function inferBrandAliases(
   industry = '',
   region = '',
   domain = '',
-): Promise<string[] | null> {
+  market: 'kr' | 'intl' = 'kr',
+): Promise<{ aliases: string[]; placeNames: string[] } | null> {
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
   try {
     const res = await fetch('/api/infer?kind=aliases', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ brandName, industry, region, domain }),
+      body: JSON.stringify({ brandName, industry, region, domain, market }),
     })
     if (!res.ok) return null
-    const body = (await res.json()) as { aliases?: unknown }
-    return Array.isArray(body.aliases) ? body.aliases.filter((x): x is string => typeof x === 'string') : null
-  } catch {
+    // 해외 브랜드는 도시 · 나라 이름(placeNames)을 따로 받는다 — 별칭에 넣을지는 등록 화면 체크 칸이 정한다.
+    const body = (await res.json()) as { aliases?: unknown; placeNames?: unknown }
+    return Array.isArray(body.aliases) ? { aliases: strings(body.aliases), placeNames: strings(body.placeNames) } : null
+  } catch (err) {
+    console.error('[inferBrandAliases] 별칭 추론 실패', err)
     return null
   }
 }

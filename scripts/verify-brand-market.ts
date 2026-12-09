@@ -7,7 +7,16 @@
  *
  *   npx tsx scripts/verify-brand-market.ts
  */
-import { detectBrandMarket, hangulRatio, inferMarketOf, ogLocaleFromHtml, type MarketSignals } from '../src/lib/brandMarket'
+import {
+  competitorReachOf,
+  defaultCompetitorReach,
+  detectBrandMarket,
+  hangulRatio,
+  inferMarketOf,
+  isPlaceBrandIndustry,
+  ogLocaleFromHtml,
+  type MarketSignals,
+} from '../src/lib/brandMarket'
 
 const checks: [string, boolean][] = []
 const ok = (label: string, cond: boolean) => checks.push([label, cond])
@@ -50,6 +59,13 @@ ok('og:locale — content 먼저', ogLocaleFromHtml('<meta content="et_EE" prope
 ok('og:locale — 없음', ogLocaleFromHtml('<meta property="og:title" content="x">') === '')
 ok('inferMarketOf — intl', inferMarketOf('intl') === 'intl')
 ok('inferMarketOf — 모르는 값은 kr', inferMarketOf('xx') === 'kr' && inferMarketOf(undefined) === 'kr')
+
+// 경쟁 범위 기본값 — 도시 · 나라를 알리는 곳과 여러 나라에서 파는 곳은 다른 나라와 견준다.
+for (const [ind, want] of [['관광청', 'global'], ['관광안내소', 'global'], ['도시마케팅', 'global'], ['항공사', 'global'], ['호텔 체인', 'global'], ['호텔', 'city'], ['치과', 'city'], ['미술관', 'city'], ['', 'city']] as const) {
+  ok(`경쟁 범위 기본값 ${ind || '(빈 업종)'} → ${want}`, defaultCompetitorReach(ind) === want)
+}
+ok('competitorReachOf — 모르는 값은 city', competitorReachOf('x') === 'city' && competitorReachOf('global') === 'global')
+ok('도시 이름 안내 업종 — 관광청', isPlaceBrandIndustry('관광청') && !isPlaceBrandIndustry('호텔'))
 
 let failed = 0
 for (const [label, pass] of checks) {

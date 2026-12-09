@@ -7,7 +7,7 @@ import { OpenAiJudgeClient } from './engines/openaiJudgeClient.js';
 import { parseJsonLoose } from './jsonParse.js';
 import { MARKET_SCOPES, type MarketScope, type QuestionProfile } from '../src/prompts/types.js';
 import { normalizeQuestionProfile } from '../src/prompts/b1-question-bank.js';
-import type { InferMarket } from '../src/lib/brandMarket.js';
+import type { CompetitorReach, InferMarket } from '../src/lib/brandMarket.js';
 
 // 한국 도로명/지번 주소 패턴 (온보딩 폼의 것과 동일) — 그라운딩 응답에서 주소만 검증·추출.
 const KR_ADDRESS =
@@ -505,7 +505,11 @@ export async function inferCompetitors(
   region = '',
   marketScope: MarketScope = 'local',
   buyer = '',
+  market: InferMarket = 'kr',
+  reach: CompetitorReach = 'city',
+  domain = '',
 ): Promise<InferredCompetitor[]> {
+  if (market === 'intl') return inferIntlCompetitors(brandName, industry, region, reach, domain);
   const hasGemini = Boolean(process.env.GEMINI_API_KEY);
   // OpenAI는 Vercel 리전(iad1)에서 한국어 브랜드 회상에 헛소리(식당·놀이공원 등)를 내므로 로컬/CI에서만 병합한다.
   // Vercel에선 Gemini 단독 = 검증된 정상 경로. (주소 조회를 로컬 전용으로 게이트한 것과 동일한 이유.)
@@ -584,6 +588,90 @@ export async function inferCompetitors(
   return out;
 }
 
+/** 해외 브랜드 경쟁 범위별 요청 문장(영어). */
+function intlCompetitorAsk(brandName: string, industry: string, region: string, reach: CompetitorReach, domain: string): string {
+  const who = `"${brandName}"${domain ? ` (${domain})` : ''}, a ${industry} based in ${region || 'its home city'} (location given in Korean)`;
+  if (reach === 'global') {
+    return `${who}.
+List 3-5 organisations in OTHER cities or countries that English-speaking customers or travellers actually compare it with when choosing — the same kind of organisation (e.g. a city tourism board is compared with tourism boards of similar cities). Exclude organisations in its own city.`;
+  }
+  if (reach === 'country') {
+    return `${who}.
+List 3-5 organisations elsewhere in the same country that compete with it directly — the same kind of organisation.`;
+  }
+  return `${who}.
+List 3-5 organisations in the same city that compete with it directly — the same kind of organisation.`;
+}
+
+/**
+ * 해외 브랜드 경쟁사 — 한국판은 「한국 시장 리서처」로 한국어 이름을 받아, 탈린 관광청에 한국 지자체 관광공사나 에스토니아 안의
+ * 다른 지역이 나왔다(2026-12-08). 해외판은 경쟁 범위(같은 도시 · 같은 나라 · 다른 나라 포함)를 따로 받고 이름을 공식 영어 이름으로 받는다.
+ * 도메인 DNS 확인 · 중복 제거 · 6곳 제한은 한국판과 같다. 한국어 회상 문제가 없어 Vercel에서도 OpenAI를 섞는다.
+ */
+async function inferIntlCompetitors(
+  brandName: string,
+  industry: string,
+  region: string,
+  reach: CompetitorReach,
+  domain: string,
+): Promise<InferredCompetitor[]> {
+  const hasGemini = Boolean(process.env.GEMINI_API_KEY);
+  const hasOpenAi = Boolean(process.env.OPENAI_API_KEY);
+  if ((!hasGemini && !hasOpenAi) || !brandName.trim() || !industry.trim()) return [];
+  const system = 'You are a market researcher. Return only a JSON array. Give a domain only when sure; otherwise "". Never invent domains.';
+  const user = `${intlCompetitorAsk(brandName, industry, region, reach, domain)}
+Exclude "${brandName}" itself and its parent or sister organisations.
+Each item: {"name": its official name exactly as it writes it (Latin script, e.g. "MyHelsinki"), "domain": its official website domain, or ""}
+Schema: [{"name": string, "domain": string}]
+JSON array only — no explanation, markdown or code fences.`;
+  const parse = (text: string) => {
+    const parsed = parseJsonLoose<Array<{ name?: unknown; domain?: unknown }>>(text);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => ({ name: typeof item?.name === 'string' ? item.name.trim() : '', rawDomain: typeof item?.domain === 'string' ? item.domain : '' }))
+      .filter((c) => c.name && !/[가-힣]/.test(c.name));
+  };
+  const calls: Promise<{ name: string; rawDomain: string }[]>[] = [];
+  const run = (client: EngineClient, label: string) =>
+    client
+      .call({ system, user })
+      .then((r) => parse(r.text))
+      .catch((err: unknown) => {
+        console.error(`[inferCompetitors:intl] ${label} 실패:`, err instanceof Error ? err.message : err);
+        return [];
+      });
+  if (hasGemini) calls.push(run(new GeminiEngineClient(), 'Gemini 그라운딩'));
+  if (hasOpenAi) calls.push(run(new OpenAiEngineClient(), 'ChatGPT 그라운딩'));
+  const lists = await Promise.all(calls);
+  const self = brandName.trim().toLowerCase();
+  const ownHost = domain.trim().toLowerCase().replace(/^www\./, '');
+  const byName = new Map<string, { name: string; rawDomain: string }>();
+  // 두 엔진 결과를 번갈아 넣는다 — 한 엔진 목록이 앞자리를 다 차지하지 않게.
+  for (let i = 0; i < Math.max(0, ...lists.map((l) => l.length)); i += 1) {
+    for (const list of lists) {
+      const c = list[i];
+      if (!c || c.name.toLowerCase() === self) continue;
+      const key = c.name.toLowerCase().replace(/[\s\-_.]/g, '');
+      const prev = byName.get(key);
+      if (!prev || (!prev.rawDomain && c.rawDomain)) byName.set(key, prev ? { ...prev, rawDomain: c.rawDomain } : c);
+    }
+  }
+  const validated = await Promise.all(
+    [...byName.values()].map(async (c) => ({ name: c.name, domain: c.rawDomain ? await verifiedDomain(c.rawDomain) : '' })),
+  );
+  const seen = new Set<string>(ownHost ? [ownHost] : []);
+  const out: InferredCompetitor[] = [];
+  for (const c of validated) {
+    if (c.domain) {
+      if (seen.has(c.domain)) continue;
+      seen.add(c.domain);
+    }
+    out.push(c);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
 /**
  * 별칭 추론 — AI 답변이 이 브랜드를 부르는 다른 표기를 찾는다.
  *
@@ -647,6 +735,49 @@ AI 챗봇의 한국어 답변이 이 브랜드를 가리킬 때 실제로 쓸 �
     }
   }
   return sanitizeAliases(base, raw, industry, region);
+}
+
+/**
+ * 해외 브랜드 별칭 — 영어 AI 답변이 부르는 표기를 찾는다. 한국판은 「한국어 답변」의 표기를 찾아 「비짓탈린」 같은 음역을 넣고
+ * 「VisitTallinn」 같은 영어 표기는 놓쳤다(2026-12-09).
+ *
+ * 도시 · 나라 이름(Tallinn)은 별칭과 따로 돌려준다(placeNames). 그대로 별칭에 넣으면 도시를 말하는 모든 문장을 이 브랜드 언급으로
+ * 센다 — 관광청처럼 그렇게 세는 게 맞는 곳도 있어서, 넣을지는 사람이 등록 화면 체크 칸으로 정한다(기본 끔).
+ */
+export async function inferIntlAliases(
+  brandName: string,
+  industry = '',
+  region = '',
+  domain = '',
+): Promise<{ aliases: string[]; placeNames: string[] }> {
+  const base = brandName.trim();
+  if (!base) return { aliases: [], placeNames: [] };
+  if (!process.env.GEMINI_API_KEY) return { aliases: [base], placeNames: [] };
+  const system = 'You list how AI chatbots refer to an organisation in English answers. Return only a JSON object.';
+  const user = `Organisation: "${base}"${industry ? `\nBusiness (Korean label): ${industry}` : ''}${region ? `\nLocation (Korean label): ${region}` : ''}${domain ? `\nWebsite: ${domain}` : ''}
+
+Answer in JSON: {"aliases": string[], "placeNames": string[]}
+- aliases: other spellings an ENGLISH AI answer would use for THIS organisation — official name variants, spacing or casing variants (e.g. "VisitTallinn"), the domain-style name, common short names, and its well-known service names (e.g. "Tallinn Tourist Information Centre"). Latin script only. No Korean transliterations.
+- Never put a generic word for its business ("tourism board", "hospital") or a bare place name in aliases.
+- placeNames: only if this organisation promotes a city or region as a whole (e.g. a tourism board), the bare city or region name answers use for that place (e.g. ["Tallinn"]). Never a country name. [] otherwise.
+- If unsure, leave it out — fewer is better.
+JSON only.`;
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean) : []);
+  for (const client of [new GeminiEngineClient(), new GeminiJudgeClient()]) {
+    try {
+      const parsed = parseJsonLoose<{ aliases?: unknown; placeNames?: unknown }>((await client.call({ system, user })).text);
+      const raw = strings(parsed?.aliases).filter((a) => !/[가-힣]/.test(a));
+      const places = [...new Set(strings(parsed?.placeNames).filter((p) => !/[가-힣]/.test(p) && p.length >= 2))].slice(0, 2);
+      if (raw.length === 0 && places.length === 0) continue;
+      const placeKeys = new Set(places.map((p) => p.toLowerCase()));
+      // 업종 · 지역(한국어 표기)은 sanitizeAliases가 막는다. 영어 도시 이름은 placeNames로만 보낸다.
+      const aliases = sanitizeAliases(base, raw.filter((a) => !placeKeys.has(a.toLowerCase())), industry, region);
+      return { aliases, placeNames: places };
+    } catch (err) {
+      console.error('[inferIntlAliases] 추론 실패:', err instanceof Error ? err.message : err);
+    }
+  }
+  return { aliases: [base], placeNames: [] };
 }
 
 /** 별칭 거르기. inferAliases의 판정 없이도 쓸 수 있게 따로 둔다(시험·클라이언트 재사용). */
