@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { useTenant } from '../context/useTenant'
 import {
@@ -366,6 +367,9 @@ function PostTable({ posts }: { posts: AioPostTableRow[] | null }) {
   }
   const measured = posts.filter((p) => p.runs > 0).sort((a, b) => b.cited - a.cited || b.runs - a.runs)
   const waiting = posts.length - measured.length
+  // 종이에는 출처로 나온 글만 — 안 나온 글(0/N)이 표의 대부분이라 몇 쪽을 채웠다(2026-12-09). 화면에는 그대로 둔다.
+  const citedCount = measured.filter((p) => p.cited > 0).length
+  const uncited = measured.length - citedCount
   // 같은 제목 글(티스토리 · 네이버에 함께 올림)은 주소의 호스트로 가른다.
   const titleCount = new Map<string, number>()
   for (const p of measured) titleCount.set(p.title ?? p.url, (titleCount.get(p.title ?? p.url) ?? 0) + 1)
@@ -376,11 +380,17 @@ function PostTable({ posts }: { posts: AioPostTableRow[] | null }) {
       <p className="gaio-fine">
         {say('그 글을 올린 뒤 · 올라가 있던 회차만 N에 넣어요(올리기 전 · 내린 뒤 회차를 「안 나옴」으로 세지 않아요). 출처 목록이 온 개요가 있던 회차만이에요.')}
         {waiting > 0 ? ` 아직 올린 뒤 잰 회차가 없는 글 ${waiting}편은 표에 넣지 않았어요.` : ''}
+        {uncited > 0 && (
+          <span className="print-only-inline">
+            {' '}
+            {citedCount > 0 ? `출처로 한 번도 나오지 않은 글 ${uncited}편은 인쇄에서 뺐어요.` : `잰 글 ${uncited}편 모두 출처로 나오지 않았어요.`}
+          </span>
+        )}
       </p>
       {measured.length === 0 ? (
         <p className="muted">올린 뒤 잰 회차가 있는 글이 아직 없어요.</p>
       ) : (
-        <div className="table-wrap gaio-table-wrap">
+        <div className={`table-wrap gaio-table-wrap${citedCount === 0 ? ' no-print' : ''}`}>
           <table className="gaio-ptable">
             <thead>
               <tr>
@@ -392,7 +402,7 @@ function PostTable({ posts }: { posts: AioPostTableRow[] | null }) {
             </thead>
             <tbody>
               {measured.map((p) => (
-                <tr key={p.key}>
+                <tr key={p.key} className={p.cited === 0 ? 'no-print' : undefined}>
                   <td className="gaio-ptitle">
                     {isHttp(p.url) ? (
                       <a href={p.url} target="_blank" rel="noreferrer">
@@ -529,7 +539,7 @@ function RunList({ view, pricing, openRun, onToggle, onRejudge }: RunListProps) 
               <th scope="col">언급</th>
               <th scope="col">검색</th>
               <th scope="col">판정</th>
-              <th scope="col">
+              <th scope="col" className="no-print">
                 <span className="sr-only">동작</span>
               </th>
             </tr>
@@ -564,7 +574,7 @@ function RunList({ view, pricing, openRun, onToggle, onRejudge }: RunListProps) 
                     {n(r.usage.searches)}/{n(r.maxSearches)}회
                   </td>
                   <td className="gaio-cost">{judgeCostText(r, pricing)}</td>
-                  <td className="gaio-row-actions">
+                  <td className="gaio-row-actions no-print">
                     <button
                       type="button"
                       className="ghost"
@@ -1045,22 +1055,41 @@ function GoogleAioScreen({ tenantId, brandName }: { tenantId: string; brandName:
     setNote(null)
     setReloadKey((k) => k + 1)
   }
+  // 출력 시각은 누른 때로 — 그리기 중에 시계를 읽지 않고, 머리를 그린 뒤 인쇄 창을 연다.
+  const [printedAt, setPrintedAt] = useState('')
+  const printPage = () => {
+    flushSync(() => setPrintedAt(printedStamp()))
+    window.print()
+  }
   const detailState = openRun ? { data: detail?.runId === openRun ? detail.data : null, loading: detail?.runId !== openRun, error: detail?.runId === openRun ? detail.error : null } : null
 
   return (
     <>
-      <header className="page-head">
+      <header className={`page-head${st && view ? ' no-print' : ''}`}>
         <div className="page-title">
           <p className="page-eyebrow">{brandName}</p>
           <h1>{sf.label}</h1>
         </div>
-        <div className="page-actions">
+        <div className="page-actions no-print">
           <button type="button" className="btn" onClick={reload}>
             다시 읽기
           </button>
+          {/* 종이에는 이 PC 제어판 · 사용량 · 확인 창 · 행 단추를 빼고 결과만 남는다(App.css .gaio-print-head · @media print). */}
+          <button type="button" className="btn" onClick={printPage} disabled={!view || live}>
+            인쇄 · PDF 저장
+          </button>
         </div>
       </header>
-      <p className="page-lead">
+      {st && view && (
+        <header className="print-only gaio-print-head">
+          <p className="page-eyebrow">{sf.label} 측정 결과</p>
+          <h1>{brandName}</h1>
+          <p className="muted">
+            검색 위치 {locationText(sf, st.location, st.country)} · 질문: 점수에 세는 이름 없는 질문 · 회차 {view.runs.length}개{printedAt ? ` · ${printedAt} 출력` : ''}
+          </p>
+        </header>
+      )}
+      <p className="page-lead no-print">
         {say(
           '구글 검색의 AI 개요에 이 브랜드가 나오는지 따로 재는 측정입니다. 점수에 세는 이름 없는 질문을 질문 그대로 구글에 검색해, AI 개요가 떴는지 · 그 안에 이 브랜드가 나오는지 · 어떤 출처를 댔는지 봅니다. 점수 · 정기진단 보고서 · 전주 비교에는 넣지 않습니다. 검색 한 번마다 SerpAPI 사용량이 들어, 「지금 재기」를 누르고 확인해야만 잽니다.',
         )}
@@ -1078,7 +1107,7 @@ function GoogleAioScreen({ tenantId, brandName }: { tenantId: string; brandName:
       {res && !res.error && st === null && <p className="muted">{sf.label}는 데스크톱 앱에서 볼 수 있습니다(웹에는 이 기능이 없습니다).</p>}
 
       {st && (
-        <section className="gaio-control" aria-label="이 PC · 지금 재기">
+        <section className="gaio-control no-print" aria-label="이 PC · 지금 재기">
           <Control
             st={st}
             planning={planning}
@@ -1357,6 +1386,12 @@ function RunConfirm({ plan, busy, onConfirm, onCancel }: { plan: GoogleAioPlan; 
       <p className="ce-dialog-note">확인하면 하나씩 차례로 검색해요. 「중단」을 누르면 다음 검색 전에 멈춰요(받은 검색은 남겨요).</p>
     </ConfirmDialog>
   )
+}
+
+/** 종이 머리의 출력 시각 — 한국 시간 「2026-12-09 14:05」. */
+function printedStamp(): string {
+  const d = new Date(Date.now() + 9 * 3600_000)
+  return `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)}`
 }
 
 export default function GoogleAio({ surface = 'google' }: { surface?: AioSurfaceId }) {

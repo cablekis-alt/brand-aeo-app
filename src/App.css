@@ -11396,6 +11396,22 @@ button.ps-grid-cell:hover { border-color: var(--ink-2); }
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
+/*
+ * 구글 AI 개요 · 네이버 AI 브리핑 종이(2026-12-09) — 「인쇄 · PDF 저장」. 이 PC 제어판 · 사용량 · 행 단추는 .no-print로 빠지고, 머리(.gaio-print-head)에
+ * 브랜드 · 면 · 검색 위치 · 출력 시각이 온다. 숫자 칸 · 표 행 · 회차 자세히의 질문 묶음은 쪽에 걸쳐 자르지 않고, 넓은 표는 가로 넘김 대신 줄바꿈한다.
+ */
+@media print {
+  .gaio-print-head { margin: 0 0 12px; padding-bottom: 10px; border-bottom: 2px solid var(--ink); }
+  .gaio-print-head h1 { margin: 2px 0 4px; font-size: 22px; }
+  .gaio-print-head .muted { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+  .gaio-tiles, .gaio-tile, .gaio-facts li, .gaio-table-wrap tr, .gaio-trend, .gaio-rivals { break-inside: avoid; }
+  .gaio-section h2, .gaio-detail h3 { break-after: avoid; }
+  .gaio-table-wrap { overflow: visible; }
+  .gaio-table-wrap table { width: 100%; font-size: 11px; }
+  .gaio-qtext { min-width: 0; }
+  .gaio-trend svg { width: 100%; height: auto; }
+  .gaio-tiles, .gaio-rivals tr.own, .gaio-trend { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}
 @media (max-width: 760px) {
   .gaio-control {
     padding: 12px;
