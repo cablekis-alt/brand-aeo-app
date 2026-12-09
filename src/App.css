@@ -3066,42 +3066,20 @@ p.hint {
 .report-exec-line {
   margin: 0 0 10px;
 }
-.exec-table {
-  font-size: 13px;
-}
-/* 집행 표 — 판단을 맨 앞 고정 폭으로, 주별 칸은 가운데 짧게(2026-11-12 「판단이 아래로 길게 늘어져 직관적이지 않음」). */
-.exec-table .exec-tier {
-  width: 170px;
-  min-width: 150px;
-  white-space: normal;
-}
-.exec-table .exec-post {
-  min-width: 260px;
-}
-.exec-table .exec-week {
-  text-align: center;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.exec-table td.ew-cited {
+.report-exec-sub {
+  margin: 0 0 6px;
   font-weight: 700;
-  color: var(--good);
+  font-size: 14px;
 }
-.exec-table td.ew-none {
-  color: var(--ink-2);
+.report-exec-top {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
 }
-.exec-table td.ew-muted {
-  color: var(--muted);
-}
-.exec-pending {
-  margin: 10px 0 6px;
-}
-.exec-pending > summary {
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--ink-2);
-  padding: 6px 0;
+.report-exec-top li {
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
 }
 .report-trend h3 {
   margin: 24px 0 10px;
@@ -3311,7 +3289,7 @@ p.hint {
   .shell { grid-template-columns: 1fr; gap: 0; }
   /* 표지 · 숫자 칸 · 진단 표 행은 쪽에 걸쳐 자르지 않는다(옛 .report-verdict는 표지 .report-cover로 바뀌었다). */
   .print-only-inline { display: inline; }
-  .report-cover, .report-tiles, .panel, .score-trend, .run-trend, .exec-table tr, .diagnosis-table tr { break-inside: avoid; }
+  .report-cover, .report-tiles, .panel, .score-trend, .run-trend, .report-exec-top li, .diagnosis-table tr { break-inside: avoid; }
   /* 정기진단 보고서 종이 머리 — 제목 아래 2px 검은 선(계기판 A). 화면의 머리는 다른 화면과 같다. */
   .report-head { margin-bottom: 0; padding-bottom: 10px; border-bottom: 2px solid var(--ink); }
   .report-conditions.print-only { display: flex; }

@@ -27,8 +27,6 @@ import {
   loadScorecards,
   loadSiteScores,
   type ActionStateMap,
-  type HistoryCell,
-  type PublishedPost,
   type SiteScoreRecord,
   type TenantSummary,
 } from '../lib/api'
@@ -36,15 +34,11 @@ import { citationTop, cohortRows, ownedCitationSplit, ownPostCitations, selfRevi
 import { questionCoverage, unnamedOwnedCitation } from '../lib/answerInsights'
 import { resolveBankVersion } from '../lib/bankVersion'
 import {
-  afterWeeksOf,
   citedPostIdsInWeek,
   distinctPostings,
   executionSummaryLine,
-  freshNoCiteNote,
-  monthDay,
   postWeekOf,
   summarizePost,
-  type PostSummary,
   type PostTier,
 } from '../lib/publishTracking'
 import { isoWeekOf, kstDate } from '../lib/publishedUrl'
@@ -103,26 +97,6 @@ function RankDelta({ now, prev }: { now: number; prev: number | null }) {
   )
 }
 
-/**
- * 집행 표 주별 칸 — 올린 뒤 측정 한 주를 짧게(2026-11-12 사용자 「판단이 아래로 길게 늘어져 직관적이지 않음」). 숫자는 그 주소를 정확히
- * 인용한 응답 수, 여러 번 잰 주는 「인용된 회차/잰 회차」. 판단 규칙(summarizePost)은 그대로 — 보여 주는 모양만 바꾼다.
- */
-function execWeekCell(cell: HistoryCell | null): { main: string; sub: string | null; tone: 'cited' | 'none' | 'muted' } {
-  if (!cell) return { main: '확인 불가', sub: null, tone: 'muted' }
-  if (cell.timing === 'during' || cell.timing === 'ambiguous') return { main: '전후 불명', sub: null, tone: 'muted' }
-  const r = cell.runs
-  if (r && r.measured > 0 && cell.timing === 'after' && !cell.afterRemoval) {
-    if (r.cited > 0) return { main: `${r.cited}/${r.measured}회`, sub: r.citedDays.length ? `D+${r.citedDays.join('·')}` : null, tone: 'cited' }
-    return { main: '인용 없음', sub: freshNoCiteNote(cell) ? `${r.measured}회 · 올린 지 ${cell.daysAfterPublish}일` : `${r.measured}회`, tone: 'none' }
-  }
-  if (cell.tally) return { main: `인용 ${cell.tally.all.cited}`, sub: cell.daysAfterPublish !== undefined ? `D+${cell.daysAfterPublish}` : null, tone: 'cited' }
-  // 갓 올린 글의 「인용 없음」은 판단에 넣지 않는다 — 같은 줄 판단 칸의 「색인 대기」와 맞춘다(성과 표와 같은 꼬리).
-  return { main: '인용 없음', sub: freshNoCiteNote(cell) ? `올린 지 ${cell.daysAfterPublish}일` : null, tone: 'none' }
-}
-
-/** 집행 표에 보이는 주 수 — 최근 것부터. */
-const EXEC_WEEKS = 6
-
 /** 판단 칩 — 짧은 이름(긴 설명은 칩 아래 줄과 표 아래 안내에). 색은 성과 표와 같다(여러 주 · 한 주만 색). */
 const EXEC_TIER_SHORT: Record<PostTier, string> = {
   repeated: '여러 주 인용',
@@ -133,106 +107,12 @@ const EXEC_TIER_SHORT: Record<PostTier, string> = {
   removed: '내림',
   undated: '올린 날 모름',
 }
-const EXEC_TIER_CLASS: Record<PostTier, string> = {
-  repeated: 'st-good',
-  once: 'st-info',
-  none: 'st-unknown',
-  indexing: 'st-unknown',
-  waiting: 'st-unknown',
-  removed: 'st-unknown',
-  undated: 'st-unknown',
-}
 /** 판단이 나온 글을 위로 — 기다리면 풀리는 색인 대기 · 측정 대기는 따로 접는다. */
 const EXEC_TIER_ORDER: PostTier[] = ['repeated', 'once', 'none', 'removed', 'undated', 'indexing', 'waiting']
 const execPending = (t: PostTier) => t === 'indexing' || t === 'waiting'
 
-interface ExecRow {
-  post: PublishedPost
-  places: string[]
-  summary: PostSummary
-  after: { weekOf: string; cell: HistoryCell | null }[]
-  removedOn: string | null
-  editedOn: string[]
-}
-
-/** 판단 칩 아래 한 줄 — 「4주 중 3주 · 회차 10/18 · 첫 인용 D+9」. */
-function execTierDetail(s: PostSummary): string | null {
-  if (s.tier === 'indexing') return '올린 지 14일 안 측정만'
-  if (s.measuredAfter === 0) return null
-  return (
-    `${s.measuredAfter}주 중 ${s.citedWeeks}주` +
-    (s.measuredRuns !== s.measuredAfter ? ` · 회차 ${s.citedRuns}/${s.measuredRuns}` : '') +
-    (s.firstCitedDays !== null ? ` · 첫 인용 D+${s.firstCitedDays}` : '') +
-    (s.tier === 'once' ? ' · 판단 보류' : '')
-  )
-}
-
-/** 집행 표 — 판단 · 글 · 주별 칸. weeks는 보이는 주(열 머리), changed는 직전 측정과 조건이 달랐던 주(◆). */
-function ExecTable({ rows, weeks, changed }: { rows: ExecRow[]; weeks: string[]; changed: ReadonlySet<string> }) {
-  return (
-    <div className="table-wrap">
-      <table className="exec-table">
-        <thead>
-          <tr>
-            <th className="cell-text exec-tier">판단</th>
-            <th className="cell-text">올린 글</th>
-            {weeks.map((w) => (
-              <th key={w} className="exec-week" title={changed.has(w) ? '직전 측정과 측정 조건이 다르거나 확인할 수 없음' : undefined}>
-                {changed.has(w) && '◆ '}
-                {w.slice(5)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => {
-            const published = r.post.publishedOn ? isoWeekOf(r.post.publishedOn) : null
-            const removed = r.removedOn ? isoWeekOf(r.removedOn) : null
-            const byWeek = new Map(r.after.map((a) => [a.weekOf, a.cell]))
-            const detail = execTierDetail(r.summary)
-            return (
-              <tr key={r.post.id}>
-                <td className="exec-tier">
-                  <span className={`status-pill ${EXEC_TIER_CLASS[r.summary.tier]}`}>{EXEC_TIER_SHORT[r.summary.tier]}</span>
-                  {detail && <div className="doc-meta">{detail}</div>}
-                  {r.summary.citedBeforePublish && <div className="doc-meta">올리기 전 측정에서 이미 인용됨 — 올린 날 확인</div>}
-                </td>
-                <td className="cell-text exec-post">
-                  <b>{r.post.articleTitle ?? r.post.articleId}</b>
-                  <div className="doc-meta">
-                    <UrlLink url={r.post.url} max={48} />
-                    {' · '}
-                    {r.post.publishedOn ? `${monthDay(r.post.publishedOn)} 올림` : '올린 날 모름'}
-                    {r.editedOn.length > 0 && ` · ${r.editedOn.map(monthDay).join(' · ')} 고침`}
-                    {r.removedOn && ` · ${monthDay(r.removedOn)} 내림`}
-                    {r.places.length > 0 && ` · ${r.places.join(' · ')}`}
-                  </div>
-                </td>
-                {weeks.map((w) => {
-                  if (byWeek.has(w)) {
-                    const v = execWeekCell(byWeek.get(w) ?? null)
-                    return (
-                      <td key={w} className={`exec-week ew-${v.tone}`}>
-                        {v.main}
-                        {v.sub && <div className="doc-meta">{v.sub}</div>}
-                      </td>
-                    )
-                  }
-                  const label = published && w < published ? '올리기 전' : removed && w > removed ? '내린 뒤' : '—'
-                  return (
-                    <td key={w} className="exec-week ew-muted" title={label === '—' ? '이 주 판정 기록이 없거나 전후가 분명하지 않음' : undefined}>
-                      {label}
-                    </td>
-                  )
-                })}
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
-  )
-}
+/** 보고서에 싣는 여러 주 인용 글 수 — 그보다 많으면 「n편 더」로만 적는다. */
+const EXEC_TOP = 5
 
 /** 파일 이름에 못 쓰는 글자와 띄어쓰기 · 쉼표를 뺀다 — 「스테이,머뭄」 → 「스테이머뭄」. */
 const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|,.\s]+/g, '')
@@ -629,7 +509,7 @@ export default function PeriodicReport() {
     const rows = distinctPostings(
       h.posts.filter((p) => postWeekOf(p.post) <= until),
       (p) => p.post,
-    ).map(({ item, post, places }) => {
+    ).map(({ item, post }) => {
       const cells = item.cells.slice(0, end)
       const removedOn = post.removedAt ? kstDate(post.removedAt) : null
       // 보고 주차까지 내린 날만 — 그 뒤에 내린 일은 이 주 보고서에 넣지 않는다.
@@ -637,44 +517,19 @@ export default function PeriodicReport() {
       const summary = summarizePost(cells, weeks, removedBy)
       return {
         post,
-        places,
         // 날짜를 모르는 기록은 잘린 칸과 상관없이 「올린 날 모름」 — 기다리면 풀리는 「측정 대기」가 아니다.
         summary: post.publishedOn ? summary : { ...summary, tier: 'undated' as const },
-        after: afterWeeksOf(cells, weeks, post.publishedOn, removedOn),
-        removedOn: removedBy,
-        // 보고 주차까지 고친 날만 — 그 뒤에 고친 일은 이 주 보고서에 넣지 않는다.
-        editedOn: (post.edits ?? []).map((e) => e.editedOn).filter((d) => (isoWeekOf(d) ?? '') <= until),
       }
     })
     if (rows.length === 0) return null
     // 판단 순서대로(같은 판단 안에서는 원래 순서) — 판단이 나온 글과 기다리는 글을 나눈다.
     const ordered = [...rows].sort((a, b) => EXEC_TIER_ORDER.indexOf(a.summary.tier) - EXEC_TIER_ORDER.indexOf(b.summary.tier))
     const decided = ordered.filter((r) => !execPending(r.summary.tier))
-    const pending = ordered.filter((r) => execPending(r.summary.tier))
-    const indexing = pending.filter((r) => r.summary.tier === 'indexing').length
-    const waiting = pending.length - indexing
-    const pendingLabel = [indexing > 0 ? `색인 대기 ${indexing}편` : '', waiting > 0 ? `측정 대기 ${waiting}편` : ''].filter(Boolean).join(' · ')
-    // 판단이 나온 글 가운데 인용된 글(여러 주 · 한 주)만 펼쳐 둔다 — 인용 없는 글까지 모두 펼치면 표가 수십 줄이 되어 인용된 글을 찾기
-    // 어려웠다(군산각 W48 92편 중 인용 22편, 2026-11-25). 인용 없는 글은 접고, 모든 글의 상태는 발행 현황에 있다.
-    const isCited = (t: PostTier) => t === 'repeated' || t === 'once'
-    const cited = decided.filter((r) => isCited(r.summary.tier))
-    const uncited = decided.filter((r) => !isCited(r.summary.tier))
-    const uncitedCounts = new Map<PostTier, number>()
-    for (const r of uncited) uncitedCounts.set(r.summary.tier, (uncitedCounts.get(r.summary.tier) ?? 0) + 1)
-    const uncitedLabel = EXEC_TIER_ORDER.filter((t) => uncitedCounts.has(t))
-      .map((t) => `${EXEC_TIER_SHORT[t]} ${uncitedCounts.get(t)}편`)
-      .join(' · ')
-    // 주별 열 — 가장 이른 올린 주부터 최근 EXEC_WEEKS주까지(모든 글이 「올리기 전」인 앞 주는 열을 만들지 않는다).
-    const firstWeek = rows
-      .map((r) => (r.post.publishedOn ? isoWeekOf(r.post.publishedOn) : null))
-      .filter((w): w is string => Boolean(w))
-      .sort()[0]
-    const shownWeeks = weeks
-      .map((w) => w.weekOf)
-      .filter((w) => !firstWeek || w >= firstWeek)
-      .slice(-EXEC_WEEKS)
-    const changed = new Set(weeks.filter((w) => w.changes.length > 0).map((w) => w.weekOf))
-    return { rows, decided, cited, uncited, uncitedLabel, pending, pendingLabel, shownWeeks, changed, line: executionSummaryLine(rows.map((r) => r.summary), weekLabel(until)) }
+    // 여러 주 인용된 글 — 인용된 주가 많은 순, 같으면 인용된 회차가 많은 순(보고서는 앞 몇 편 제목만 싣는다).
+    const repeated = decided
+      .filter((r) => r.summary.tier === 'repeated')
+      .sort((x, y) => y.summary.citedWeeks - x.summary.citedWeeks || y.summary.citedRuns - x.summary.citedRuns)
+    return { rows, decided, repeated, line: executionSummaryLine(rows.map((r) => r.summary), weekLabel(until)) }
   }, [published.history, judgedWeek, card?.weekOf])
 
   // 출처 절 「글 n편」 옆에 붙일 집행 표 판단 — 같은 주소가 여러 행(올린 날이 다름)이면 판단이 가장 앞선 행으로.
@@ -1243,43 +1098,37 @@ export default function PeriodicReport() {
               <h3>집행한 글과 인용</h3>
               {execution.line && <p className="report-exec-line">{execution.line}</p>}
               {/*
-                인용된 글(여러 주 · 한 주)만 펼친다 — 인용 없는 글과 기다리면 풀리는 색인 대기 · 측정 대기는 화면에서 접고 종이에는 편수만
-                적는다. 모든 글의 상태는 발행 현황에 있다.
+                글별 주간 표는 두지 않는다(2026-12-09 사용자 결정 — 92편 표가 보고서를 복잡하게 했다). 여러 주 인용된 글 제목만 몇 편 싣고,
+                글마다 주별 인용은 AEO 퍼포먼스 「올린 글 인용 추적」에 있다(같은 이력 · 같은 판단).
               */}
-              {execution.cited.length > 0 ? (
-                <ExecTable rows={execution.cited} weeks={execution.shownWeeks} changed={execution.changed} />
+              {execution.repeated.length > 0 ? (
+                <>
+                  <p className="report-exec-sub">여러 주 인용된 글{execution.repeated.length > EXEC_TOP ? ` — 인용된 주가 많은 ${EXEC_TOP}편` : ''}</p>
+                  <ul className="report-exec-top">
+                    {execution.repeated.slice(0, EXEC_TOP).map((r) => (
+                      <li key={r.post.id}>
+                        <b>{r.post.articleTitle ?? r.post.articleId}</b>
+                        <div className="doc-meta">
+                          올린 뒤 {r.summary.measuredAfter}주 중 {r.summary.citedWeeks}주 인용
+                          {r.summary.firstCitedDays !== null && ` · 첫 인용 D+${r.summary.firstCitedDays}`}
+                          {' · '}
+                          <UrlLink url={r.post.url} max={48} />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  {execution.repeated.length > EXEC_TOP && <p className="hint">여러 주 인용된 글 {execution.repeated.length - EXEC_TOP}편은 더 있습니다.</p>}
+                </>
               ) : (
-                execution.decided.length > 0 && <p className="hint">올린 뒤 인용된 글은 아직 없습니다.</p>
-              )}
-              {execution.uncited.length > 0 && (
-                <>
-                  <details className="exec-pending no-print">
-                    <summary>{execution.uncitedLabel} 보기</summary>
-                    <ExecTable rows={execution.uncited} weeks={execution.shownWeeks} changed={execution.changed} />
-                  </details>
-                  <p className="hint print-only">{execution.uncitedLabel} — 목록은 생략했습니다(발행 현황에서 볼 수 있습니다).</p>
-                </>
-              )}
-              {execution.pending.length > 0 && (
-                <>
-                  <details className="exec-pending no-print" open={execution.decided.length === 0 || undefined}>
-                    <summary>{execution.pendingLabel} 보기</summary>
-                    <ExecTable rows={execution.pending} weeks={execution.shownWeeks} changed={execution.changed} />
-                  </details>
-                  <p className="hint print-only">{execution.pendingLabel} — 올린 지 14일이 안 됐거나 올린 뒤 측정이 아직 없어 목록은 생략했습니다.</p>
-                </>
-              )}
-              {execution.shownWeeks.some((w) => execution.changed.has(w)) && (
-                <p className="hint">
-                  ◆ 표시한 주는 직전 측정과 측정 조건(엔진 · 판정 · 모델 · 질문지 · 반복)이 다르거나 확인할 수 없는 주입니다 — 주별 인용을 같은
-                  조건의 반복으로 읽지 않습니다.
-                </p>
+                execution.decided.length > 0 && <p className="hint">여러 주에 걸쳐 인용된 글은 아직 없습니다.</p>
               )}
               <p className="hint">
-                주별 칸의 「인용 n」은 그 주소를 정확히 인용한 AI 응답 수이고, 같은 주에 여러 번 잰 주는 「3/7회」(7회 잰 중 3회 인용)처럼 회차
-                단위로 적습니다(한 회차라도 인용되면 그 주는 인용). 「D+9」는 올린 날로부터 9일째 측정에서 인용됐다는 뜻입니다. 「여러 주 인용」은
-                올린 뒤 서로 다른 2주 이상에서 인용됐을 때만 붙입니다 — 자주 잴수록 한 주가 인용으로 잡힐 기회가 늘어 회차 수를 함께 적습니다.
-                인용은 측정 조건과 다른 글에도 달려 있어, 점수 변화의 원인으로 읽지 않습니다. 「확인 불가」는 그 주 판정 기록이 없다는 뜻입니다.
+                「여러 주 인용」은 올린 뒤 서로 다른 2주 이상에서 AI 답변이 그 글 주소를 출처로 단 글입니다. 「D+9」는 올린 날로부터 9일째 측정에서
+                처음 인용됐다는 뜻입니다. 인용은 측정 조건과 다른 글에도 달려 있어, 점수 변화의 원인으로 읽지 않습니다.
+                <span className="no-print">
+                  {' '}
+                  글마다 주별 인용은 <Link to="/performance#published">AEO 퍼포먼스 「올린 글 인용 추적」</Link>에서 볼 수 있습니다.
+                </span>
               </p>
             </section>
           )}
