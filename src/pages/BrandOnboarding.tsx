@@ -379,6 +379,15 @@ export default function BrandOnboarding() {
   // 해외 브랜드의 도시 · 나라 이름(Tallinn) — 별칭 찾기가 따로 돌려준다. 체크 칸을 켰을 때만 별칭으로 등록한다(기본 끔).
   const [placeNames, setPlaceNames] = useState<string[]>([])
   const [placeAliasOn, setPlaceAliasOn] = useState(false)
+  // 해외판 경쟁사 추천이 알려 준 경쟁사 도시(이름 소문자 → Riga). 체크 칸을 켜면 경쟁사 별칭에도 넣는다 — 우리만 도시 이름으로 세면
+  // 우리 점수만 부푼다(같은 기준으로 맞춘다).
+  const [compCities, setCompCities] = useState<Record<string, string>>({})
+  const rememberCities = (list: { name: string; city?: string }[]) =>
+    setCompCities((prev) => {
+      const next = { ...prev }
+      for (const c of list) if (c.name && c.city) next[c.name.trim().toLowerCase()] = c.city.trim()
+      return next
+    })
   const markSrc = (k: FieldKey, src: FieldSource) => setFieldSrc((prev) => (prev[k] === src ? prev : { ...prev, [k]: src }))
   const [buyer, setBuyer] = useState('')
   const [scopeTouched, setScopeTouched] = useState(false)
@@ -956,9 +965,10 @@ export default function BrandOnboarding() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ brandName: name, industry: industryVal, region: regionVal, domain: domainVal, market: 'intl', reach, ...scope }),
         })
-        const list = r.ok ? ((await r.json()) as { name: string; domain?: string }[]) : []
+        const list = r.ok ? ((await r.json()) as { name: string; domain?: string; city?: string }[]) : []
         if (Array.isArray(list) && list.length) {
           fill(list)
+          rememberCities(list)
           setCompMsg(`✓ 경쟁사 ${Math.min(list.length, COMPETITOR_MEASURED_MAX)}곳 자동 추천됨(${reachTitle(reach)}) — 경쟁 범위를 바꾸면 다시 찾습니다.`)
         } else setCompMsg('경쟁사 자동 추론 결과가 없습니다 — 영어 공식 이름과 도메인을 직접 입력하세요.')
       } catch (err) {
@@ -1100,6 +1110,7 @@ export default function BrandOnboarding() {
     setReachTouched(false)
     setPlaceNames([])
     setPlaceAliasOn(false)
+    setCompCities({})
     setFieldSrc({ brandName: 'typed' })
     setCompMode('auto')
     setBuyer('')
@@ -1211,6 +1222,14 @@ export default function BrandOnboarding() {
   const effectiveRegion = marketScope === 'local' ? region.trim() : NATIONAL_REGION
   // 경쟁사 칸의 줄 수 — 함께 측정은 앞 5곳까지(6번째부터는 대기).
   const compLines = parseCompetitors(competitorsRaw)
+  // 지금 목록(자동 추천이면 보이는 5곳)에 있는 경쟁사의 도시 — 체크 칸 안내에 보인다.
+  const compCityList = [
+    ...new Set(
+      (compMode === 'auto' ? compLines.slice(0, COMPETITOR_MEASURED_MAX) : compLines)
+        .map((c) => compCities[c.name.trim().toLowerCase()])
+        .filter((v): v is string => Boolean(v)),
+    ),
+  ]
   const compCount = compLines.length
   const compOverflow = compLines.slice(COMPETITOR_MEASURED_MAX).map((c) => c.name)
   const questionProfile: QuestionProfile | undefined = (() => {
@@ -1287,7 +1306,11 @@ export default function BrandOnboarding() {
     engines,
     // 질문 배분은 서버가 정한다(위 TenantDraft 주석 참고).
     // 자동 추천 방식은 보이는 5곳만 보낸다(직접 입력 방식은 적은 대로 — 6번째부터는 서버가 대기로 둔다).
-    competitors: compMode === 'auto' ? compLines.slice(0, COMPETITOR_MEASURED_MAX) : compLines,
+    competitors: (compMode === 'auto' ? compLines.slice(0, COMPETITOR_MEASURED_MAX) : compLines).map((c) => {
+      // 도시 이름 별칭을 켰으면 경쟁사도 자기 도시 이름으로 센다(우리만 세면 비교가 기운다).
+      const city = market?.foreign && placeAliasOn ? compCities[c.name.trim().toLowerCase()] : undefined
+      return city && !c.aliases.some((a) => a.toLowerCase() === city.toLowerCase()) ? { ...c, aliases: [...c.aliases, city] } : c
+    }),
     // 주소 한 줄 + 3단계에서 고른 사실. 주소와 값이 겹치면 고른 쪽이 보통 더 자세하다.
     factGraph: [
       ...(address.trim()
@@ -1386,7 +1409,8 @@ export default function BrandOnboarding() {
         const body = (await res.json().catch(() => ({}))) as { error?: string }
         throw new Error(body.error || `추천 실패 (HTTP ${res.status})`)
       }
-      const list = (await res.json()) as { name: string; domain: string }[]
+      const list = (await res.json()) as { name: string; domain: string; city?: string }[]
+      if (market?.foreign && Array.isArray(list)) rememberCities(list)
       if (!Array.isArray(list) || list.length === 0) {
         setCompMsg('추천 결과가 없습니다 — 「직접 입력」을 골라 적어 주세요.')
         return
@@ -1978,8 +2002,10 @@ export default function BrandOnboarding() {
               <span className="hint">
                 켜면 AI 답변이 이 도시를 말할 때마다 언급으로 셉니다.
                 {isPlaceBrandIndustry(industry)
-                  ? ' 관광청처럼 도시 자체를 알리는 곳은 답변이 기관 이름 대신 도시 이름으로 부르는 일이 많아 켜는 편이 맞을 수 있습니다. 경쟁사도 같은 기준으로 맞추세요.'
+                  ? ' 관광청처럼 도시 자체를 알리는 곳은 답변이 기관 이름 대신 도시 이름으로 부르는 일이 많아 켜는 편이 맞을 수 있습니다.'
                   : ' 도시 안의 한 업체라면 끄세요 — 같은 도시의 경쟁사 문장까지 우리 언급이 됩니다.'}
+                {' '}켜면 자동 추천된 경쟁사에도 각자의 도시 이름을 별칭으로 넣어 같은 기준으로 셉니다
+                {compCityList.length > 0 ? ` (${compCityList.join(', ')})` : ''}. 직접 적은 경쟁사는 4단계 목록에서 따로 확인하세요.
               </span>
             </div>
           )}
@@ -2121,7 +2147,11 @@ export default function BrandOnboarding() {
           <div className="lang-pick comp-mode" role="radiogroup" aria-label="경쟁사 정하는 방법">
             {(
               [
-                ['auto', '자동 추천 (기본)', `업종 · 지역(시장 범위)에 맞는 경쟁사 ${COMPETITOR_MEASURED_MAX}곳을 AI가 찾아 그대로 씁니다`],
+                [
+                  'auto',
+                  '자동 추천 (기본)',
+                  `${market?.foreign ? '업종 · 경쟁 범위' : '업종 · 지역(시장 범위)'}에 맞는 경쟁사 ${COMPETITOR_MEASURED_MAX}곳을 AI가 찾아 그대로 씁니다`,
+                ],
                 ['manual', '직접 입력', '경쟁사를 직접 적거나 추천 목록을 고칩니다'],
               ] as const
             ).map(([id, title, desc]) => (

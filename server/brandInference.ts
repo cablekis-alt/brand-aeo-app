@@ -363,6 +363,8 @@ ${text.slice(0, 4000)}`;
 export interface InferredCompetitor {
   name: string;
   domain: string;
+  /** 해외판만 — 경쟁사가 있는 도시(로마자, 예: Riga). 등록 화면의 「도시 이름도 언급으로 보기」를 켜면 경쟁사 별칭에도 넣는다. */
+  city?: string;
 }
 
 /** 도메인을 정규화하고(스킴·www·경로 제거) 실제로 DNS 해석되는지 확인한다. 안 뜨면 환각으로 보고 비운다. */
@@ -624,17 +626,19 @@ async function inferIntlCompetitors(
   const system = 'You are a market researcher. Return only a JSON array. Give a domain only when sure; otherwise "". Never invent domains.';
   const user = `${intlCompetitorAsk(brandName, industry, region, reach, domain)}
 Exclude "${brandName}" itself and its parent or sister organisations.
-Each item: {"name": its official name exactly as it writes it (Latin script, e.g. "MyHelsinki"), "domain": its official website domain, or ""}
-Schema: [{"name": string, "domain": string}]
+Each item: {"name": its official name exactly as it writes it (Latin script, e.g. "MyHelsinki"), "domain": its official website domain, or "", "city": the bare English name of the city it is based in (e.g. "Helsinki")}
+Schema: [{"name": string, "domain": string, "city": string}]
 JSON array only — no explanation, markdown or code fences.`;
   const parse = (text: string) => {
-    const parsed = parseJsonLoose<Array<{ name?: unknown; domain?: unknown }>>(text);
+    const parsed = parseJsonLoose<Array<{ name?: unknown; domain?: unknown; city?: unknown }>>(text);
     if (!Array.isArray(parsed)) return [];
+    const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
     return parsed
-      .map((item) => ({ name: typeof item?.name === 'string' ? item.name.trim() : '', rawDomain: typeof item?.domain === 'string' ? item.domain : '' }))
+      .map((item) => ({ name: str(item?.name), rawDomain: str(item?.domain), city: /^[^가-힣]{2,40}$/.test(str(item?.city)) ? str(item?.city) : '' }))
       .filter((c) => c.name && !/[가-힣]/.test(c.name));
   };
-  const calls: Promise<{ name: string; rawDomain: string }[]>[] = [];
+  type Cand = { name: string; rawDomain: string; city: string };
+  const calls: Promise<Cand[]>[] = [];
   const run = (client: EngineClient, label: string) =>
     client
       .call({ system, user })
@@ -648,7 +652,7 @@ JSON array only — no explanation, markdown or code fences.`;
   const lists = await Promise.all(calls);
   const self = brandName.trim().toLowerCase();
   const ownHost = domain.trim().toLowerCase().replace(/^www\./, '');
-  const byName = new Map<string, { name: string; rawDomain: string }>();
+  const byName = new Map<string, Cand>();
   // 두 엔진 결과를 번갈아 넣는다 — 한 엔진 목록이 앞자리를 다 차지하지 않게.
   for (let i = 0; i < Math.max(0, ...lists.map((l) => l.length)); i += 1) {
     for (const list of lists) {
@@ -657,11 +661,16 @@ JSON array only — no explanation, markdown or code fences.`;
       // 띄어쓰기 · 점 · 따옴표 모양(Claridge’s / Claridge's)만 다른 이름은 같은 곳이다.
       const key = c.name.toLowerCase().replace(/[\s\-_.'’‘`]/g, '');
       const prev = byName.get(key);
-      if (!prev || (!prev.rawDomain && c.rawDomain)) byName.set(key, prev ? { ...prev, rawDomain: c.rawDomain } : c);
+      if (!prev) byName.set(key, c);
+      else byName.set(key, { ...prev, rawDomain: prev.rawDomain || c.rawDomain, city: prev.city || c.city });
     }
   }
   const validated = await Promise.all(
-    [...byName.values()].map(async (c) => ({ name: c.name, domain: c.rawDomain ? await verifiedDomain(c.rawDomain) : '' })),
+    [...byName.values()].map(async (c) => ({
+      name: c.name,
+      domain: c.rawDomain ? await verifiedDomain(c.rawDomain) : '',
+      ...(c.city ? { city: c.city } : {}),
+    })),
   );
   const seen = new Set<string>(ownHost ? [ownHost] : []);
   const out: InferredCompetitor[] = [];
