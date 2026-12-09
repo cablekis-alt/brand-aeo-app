@@ -6,6 +6,7 @@ import { extractPage } from '../lib/aeo/extractPage'
 import { fetchPage } from '../lib/aeo/fetchPage'
 import { parsePublicHttpUrl } from '../lib/aeo/netGuard'
 import { fetchFactCandidatesFor, inferBrandAliases, measureErrorText, measureTenantAll, type FactCandidate } from '../lib/api'
+import { detectBrandMarket, hasHangul, marketLabel, ogLocaleFromHtml, type BrandMarket, type InferMarket } from '../lib/brandMarket'
 import { isAddressLike, isDomainLike, scopeLabel } from '../lib/brandVariant'
 import { MEASURING_NOTE, useMeasureClaim, useMeasureStatus } from '../lib/measureStatus'
 import { durationText, groupMeasureRuns, recentRunDurations } from '../lib/measureRuns'
@@ -85,6 +86,16 @@ function locationClues(plain: string): string {
     if (hits.length >= 6) break
   }
   return hits.join('\n')
+}
+
+/** 2단계 칸 값이 어디서 왔나 — 자동으로 채운 값을 사람이 확인할 수 있게 칸 옆에 보인다. */
+type FieldKey = 'brandName' | 'domain' | 'industry' | 'region' | 'address'
+type FieldSource = 'page' | 'search' | 'typed'
+const SOURCE_LABEL: Record<FieldSource, string> = { page: '페이지에서', search: 'AI 추론', typed: '직접 입력' }
+
+function SourceTag({ src }: { src?: FieldSource }) {
+  if (!src) return null
+  return <span className={`field-source is-${src}`}>{SOURCE_LABEL[src]}</span>
 }
 
 interface CompetitorDraft {
@@ -344,6 +355,12 @@ export default function BrandOnboarding() {
   const [marketScope, setMarketScope] = useState<MarketScope>('local')
   // 질문 언어 — 영어면 해외 고객이 영어로 묻는 질문으로 잰다(지역 꼬리표 · id 꼬리로 한국어 측정과 나눈다).
   const [questionLanguage, setQuestionLanguage] = useState<'ko' | 'en'>('ko')
+  // 브랜드 시장(lib/brandMarket.ts) — 자동 채우기가 판별한다. 해외면 추론을 해외판으로 부르고 질문 언어를 영어로 고른다.
+  // 사람이 질문 언어를 직접 고르면(langTouched) 그 뒤로는 판별이 덮어쓰지 않는다.
+  const [market, setMarket] = useState<BrandMarket | null>(null)
+  const [langTouched, setLangTouched] = useState(false)
+  const [fieldSrc, setFieldSrc] = useState<Partial<Record<FieldKey, FieldSource>>>({})
+  const markSrc = (k: FieldKey, src: FieldSource) => setFieldSrc((prev) => (prev[k] === src ? prev : { ...prev, [k]: src }))
   const [buyer, setBuyer] = useState('')
   const [scopeTouched, setScopeTouched] = useState(false)
   const [scopeInferred, setScopeInferred] = useState<MarketScope | null>(null)
@@ -484,6 +501,13 @@ export default function BrandOnboarding() {
     }
   }, [])
 
+  /** 판별한 시장을 적고, 사람이 질문 언어를 직접 고르지 않았으면 그에 맞춰 고른다. 추론 서버에 넘길 값을 돌려준다. */
+  function applyMarket(m: BrandMarket): InferMarket {
+    setMarket(m)
+    if (!langTouched) setQuestionLanguage(m.foreign ? 'en' : 'ko')
+    return m.foreign ? 'intl' : 'kr'
+  }
+
   async function handleExtract(e: FormEvent) {
     e.preventDefault()
     setError(null)
@@ -494,12 +518,59 @@ export default function BrandOnboarding() {
       return
     }
     setBusy(true)
+    setFieldSrc(brandName.trim() ? { brandName: 'typed' } : {})
     try {
       const payload = await fetchPage(parsed.href)
       if (payload.fetchError && !payload.html) {
-        setError(`페이지를 가져오지 못했습니다: ${payload.fetchError}. 브랜드명·도메인은 직접 입력해 진행할 수 있습니다.`)
-        setDomain(hostToDomain(parsed.href))
+        // 페이지를 못 읽어도 도메인으로는 추론할 수 있다(봇 차단 때와 같은 길). 전에는 도메인만 넣고 끝나 업종 · 지역이 비었다 —
+        // visittallinn.ee가 앱 수집에서 응답 시간 초과로 이 길을 탔다(2026-12-09).
+        const failedDomain = hostToDomain(parsed.href)
+        setDomain(failedDomain)
+        markSrc('domain', 'page')
+        const failedMarket = applyMarket(detectBrandMarket({ domain: failedDomain, brandName }))
         setExtracted(true)
+        let name = brandName.trim()
+        let ind = industry
+        let reg = region
+        try {
+          const rd = await fetch('/api/infer?kind=domain', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ domain: failedDomain, market: failedMarket }),
+          })
+          if (rd.ok) {
+            const jd = (await rd.json()) as { brandName?: string; industry?: string; region?: string; address?: string }
+            if (jd.brandName && !name) {
+              name = jd.brandName
+              setBrandName(jd.brandName)
+              markSrc('brandName', 'search')
+            }
+            if (jd.industry && !ind) {
+              ind = jd.industry
+              setIndustry(jd.industry)
+              markSrc('industry', 'search')
+            }
+            if (jd.region && !reg) {
+              reg = jd.region
+              setRegion(jd.region)
+              markSrc('region', 'search')
+            }
+            if (jd.address && !address) {
+              setAddress(jd.address)
+              markSrc('address', 'search')
+            }
+          }
+        } catch (err) {
+          console.error('[BrandOnboarding] 도메인 추론 실패 — 칸은 직접 채우면 된다', err)
+        }
+        setError(
+          `페이지를 가져오지 못했습니다: ${payload.fetchError.replace(/[.\s]+$/, '')}. ${
+            ind || reg ? 'AI가 도메인으로 추론한 값을 넣었으니 확인해 주세요.' : '브랜드명·업종·지역은 직접 입력해 진행할 수 있습니다.'
+          }`,
+        )
+        const intlFailed = failedMarket === 'intl'
+        const scope = await resolveScope(name, ind, '', false, intlFailed)
+        await autoFillCompetitors(name, ind, scope.marketScope === 'local' ? reg : NATIONAL_REGION, failedDomain, true, scope, intlFailed)
         return
       }
       const s = extractPage({
@@ -534,19 +605,34 @@ export default function BrandOnboarding() {
         (s.title || '').split(/[|\-–—:·]/)[0].trim()
       const finalDomain = hostToDomain(s.finalUrl || parsed.href)
       setDomain(finalDomain)
+      markSrc('domain', 'page')
       // 사람이 친 상호가 페이지 <title>·og:site_name보다 나은 근거다 — 그 브랜드를 찾는
       // 사람이 실제로 부르는 이름이기 때문이다. 실측: 「이디야커피」가 「Ediya」로 바뀌었고,
       // 한국어 답변은 "이디야"라고 하므로 그대로 두면 언급 판정이 대부분을 놓친다.
       // 뽑은 이름은 버리지 않고 별칭 후보로 넘긴다(그 표기도 답변에 나올 수 있다).
       setBrandName((prev) => prev.trim() || guessedName)
+      if (!brandName.trim() && guessedName) markSrc('brandName', 'page')
       if (guessedName && brandName.trim() && guessedName !== brandName.trim()) {
         setAliases((prev) => (prev.includes(guessedName) ? prev : [...prev, guessedName]))
       }
       // 진단용 extractPage는 footer를 버리므로, 주소는 원본 HTML 전체에서 다시 찾는다.
       const pagePlain = htmlToPlain(payload.html || '')
-      let resolvedAddr = firstKrAddress(s.mainText || '') || firstKrAddress(pagePlain)
-      let resolvedRegion = regionFromAddress(resolvedAddr) || region
+      // 해외 브랜드면 한국 주소 · 지역 규칙(도로명 정규식 · 연락처 페이지 · 주소 검색)을 건너뛰고 추론을 해외판으로 부른다.
+      const inferMarket = applyMarket(
+        detectBrandMarket({
+          domain: finalDomain,
+          htmlLang: s.lang,
+          ogLocale: ogLocaleFromHtml(payload.html || ''),
+          text: s.mainText || pagePlain,
+          brandName,
+        }),
+      )
+      const intl = inferMarket === 'intl'
+      let resolvedAddr = intl ? '' : firstKrAddress(s.mainText || '') || firstKrAddress(pagePlain)
+      let resolvedRegion = (intl ? '' : regionFromAddress(resolvedAddr)) || region
       let resolvedIndustry = industry
+      if (resolvedAddr) markSrc('address', 'page')
+      if (resolvedRegion && !region) markSrc('region', 'page')
       // 서초구 강남대로/강남역 병원은 기존 코호트가 "서울 강남"인 경우가 많다.
       if (
         resolvedRegion === '서울 서초' &&
@@ -561,7 +647,8 @@ export default function BrandOnboarding() {
 
       // 업종·지역·주소는 정규식만으로 부족하니, 읽어온 본문+푸터 위치 단서를 Gemini로 추론해 비어 있는 칸만 채운다.
       const pageText = (s.mainText || '').trim()
-      const clues = locationClues(pagePlain)
+      // 위치 단서는 한국 주소 · 지명 규칙이라 해외 페이지에는 붙이지 않는다.
+      const clues = intl ? '' : locationClues(pagePlain)
       const inferText = [clues && `위치 단서:\n${clues}`, pageText].filter(Boolean).join('\n\n')
       if (isBotBlocked || !pageText) {
         // 봇 차단 또는 텍스트 없음 — 도메인으로 추론 시도
@@ -569,20 +656,26 @@ export default function BrandOnboarding() {
           const res = await fetch('/api/infer?kind=domain', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ domain: finalDomain }),
+            body: JSON.stringify({ domain: finalDomain, market: inferMarket }),
           })
           if (res.ok) {
             const inferred = (await res.json()) as { brandName?: string; industry?: string; region?: string; address?: string }
-            if (inferred.brandName) setBrandName((prev) => prev || inferred.brandName!)
+            if (inferred.brandName) {
+              if (!brandName.trim() && !guessedName) markSrc('brandName', 'search')
+              setBrandName((prev) => prev || inferred.brandName!)
+            }
             if (inferred.industry) {
+              if (!resolvedIndustry) markSrc('industry', 'search')
               resolvedIndustry = resolvedIndustry || inferred.industry
               setIndustry((prev) => prev || inferred.industry!)
             }
             if (inferred.region) {
+              if (!resolvedRegion) markSrc('region', 'search')
               resolvedRegion = resolvedRegion || inferred.region
               setRegion((prev) => prev || inferred.region!)
             }
             if (!resolvedAddr && inferred.address) {
+              markSrc('address', 'search')
               resolvedAddr = inferred.address
               setAddress((prev) => prev || inferred.address!)
             }
@@ -599,19 +692,22 @@ export default function BrandOnboarding() {
           const res = await fetch('/api/infer?kind=brand', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: inferText, brandName: guessedName }),
+            body: JSON.stringify({ text: inferText, brandName: guessedName, market: inferMarket }),
           })
           if (res.ok) {
             const inferred = (await res.json()) as { industry?: string; region?: string; address?: string }
             if (inferred.industry) {
+              if (!resolvedIndustry) markSrc('industry', 'page')
               resolvedIndustry = resolvedIndustry || inferred.industry
               setIndustry((prev) => prev || inferred.industry!)
             }
             if (inferred.region) {
+              if (!resolvedRegion) markSrc('region', 'page')
               resolvedRegion = resolvedRegion || inferred.region
               setRegion((prev) => prev || inferred.region!)
             }
             if (!resolvedAddr && inferred.address) {
+              markSrc('address', 'page')
               resolvedAddr = inferred.address
               setAddress((prev) => prev || inferred.address!)
             }
@@ -622,7 +718,7 @@ export default function BrandOnboarding() {
       }
 
       // A) 주소가 아직 없으면 같은 도메인의 "오시는 길·연락처" 페이지를 찾아 한 번 더 수집·추출한다.
-      if (!resolvedAddr) {
+      if (!resolvedAddr && !intl) {
         const contactUrl = findContactUrl(payload.html || '', s.finalUrl || parsed.href)
         const guarded = contactUrl ? parsePublicHttpUrl(contactUrl) : null
         if (guarded?.ok) {
@@ -667,9 +763,11 @@ export default function BrandOnboarding() {
               }
               if (contactAddr) {
                 resolvedAddr = contactAddr
+                markSrc('address', 'page')
                 setAddress((prev) => prev || contactAddr)
                 const fromAddr = regionFromAddress(contactAddr)
                 if (fromAddr) {
+                  if (!resolvedRegion) markSrc('region', 'page')
                   resolvedRegion = resolvedRegion || fromAddr
                   setRegion((prev) => prev || fromAddr)
                 }
@@ -682,7 +780,7 @@ export default function BrandOnboarding() {
       }
 
       // B) 페이지에서 끝까지 못 찾으면 브랜드명+지역으로 주소 조회(Vercel 포함).
-      if (!resolvedAddr && guessedName) {
+      if (!resolvedAddr && guessedName && !intl) {
         try {
           const rb = await fetch('/api/infer?kind=address', {
             method: 'POST',
@@ -692,9 +790,13 @@ export default function BrandOnboarding() {
           if (rb.ok) {
             const jb = (await rb.json()) as { address?: string }
             if (jb.address) {
+              markSrc('address', 'search')
               setAddress((prev) => prev || jb.address!)
               const fromAddr = regionFromAddress(jb.address)
-              if (fromAddr) setRegion((prev) => prev || fromAddr)
+              if (fromAddr) {
+                if (!resolvedRegion) markSrc('region', 'search')
+                setRegion((prev) => prev || fromAddr)
+              }
             }
           }
         } catch {
@@ -707,24 +809,28 @@ export default function BrandOnboarding() {
       //    업종을 못 채우는 경우가 있다. 그러면 환경(Vercel/로컬)마다 페이지 수집 결과가 달라 결과가
       //    엇갈리고, 업종이 비면 아래 경쟁사 자동추론까지 건너뛴다. 도메인 추론으로 빈 칸만 메워
       //    두 환경이 같은 결과로 수렴하게 한다. (사용자가 등록 전 확인하므로 안전한 폴백)
-      if ((!resolvedIndustry || !resolvedRegion || !resolvedAddr) && finalDomain) {
+      //    해외판 도메인 추론은 엔진 여럿을 한 바퀴 돌아 느리다 — 주소만 빈 경우엔 부르지 않는다(주소는 사실 칸에만 쓰인다).
+      if ((!resolvedIndustry || !resolvedRegion || (!resolvedAddr && !intl)) && finalDomain) {
         try {
           const rd = await fetch('/api/infer?kind=domain', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ domain: finalDomain }),
+            body: JSON.stringify({ domain: finalDomain, market: inferMarket }),
           })
           if (rd.ok) {
             const jd = (await rd.json()) as { industry?: string; region?: string; address?: string }
             if (jd.industry) {
+              if (!resolvedIndustry) markSrc('industry', 'search')
               resolvedIndustry = resolvedIndustry || jd.industry
               setIndustry((prev) => prev || jd.industry!)
             }
             if (jd.region) {
+              if (!resolvedRegion) markSrc('region', 'search')
               resolvedRegion = resolvedRegion || jd.region
               setRegion((prev) => prev || jd.region!)
             }
             if (jd.address && !resolvedAddr) {
+              markSrc('address', 'search')
               resolvedAddr = jd.address
               setAddress((prev) => prev || jd.address!)
             }
@@ -746,10 +852,10 @@ export default function BrandOnboarding() {
       }
 
       // 시장 범위 → 경쟁사. 전국형 · B2B형이면 경쟁사를 지역으로 좁히지 않는다(지역 칸은 「국내」로 보인다).
-      const scope = await resolveScope(guessedName, resolvedIndustry, inferText)
+      const scope = await resolveScope(guessedName, resolvedIndustry, inferText, false, intl)
       const compRegion = scope.marketScope === 'local' ? resolvedRegion : NATIONAL_REGION
       // 경쟁사 자동 채우기 — URL·상호 두 진입 경로가 공유한다. URL 경로는 사용자가 이미 넣은 경쟁사는 보존.
-      await autoFillCompetitors(guessedName, resolvedIndustry, compRegion, finalDomain, true, scope)
+      await autoFillCompetitors(guessedName, resolvedIndustry, compRegion, finalDomain, true, scope, intl)
     } catch (err) {
       setError(err instanceof Error ? err.message : '수집 중 오류가 발생했습니다.')
     } finally {
@@ -766,9 +872,17 @@ export default function BrandOnboarding() {
     industryVal: string,
     text: string,
     fresh = false,
+    intl = false,
   ): Promise<{ marketScope: MarketScope; buyer: string }> {
     // fresh: 다른 브랜드를 새로 조회했다 — 앞 브랜드에서 고른 값을 쓰지 않는다(state는 이 렌더의 값이라 직접 넘긴다).
     if (scopeTouched && !fresh) return { marketScope, buyer }
+    // 해외 브랜드는 지역형으로 둔다 — 전국형 · B2B형의 지역 「국내」는 한국이라, 해외 브랜드에 붙이면 한국 시장으로 잰다.
+    if (intl) {
+      setMarketScope('local')
+      setBuyer('')
+      setScopeInferred(null)
+      return { marketScope: 'local', buyer: '' }
+    }
     if (!name || !industryVal) return { marketScope: 'local', buyer: '' }
     try {
       const r = await fetch('/api/infer?kind=scope', {
@@ -799,9 +913,17 @@ export default function BrandOnboarding() {
     domainVal: string,
     skipIfFilled: boolean,
     scope: { marketScope: MarketScope; buyer: string } = { marketScope: 'local', buyer: '' },
+    intl = false,
   ) {
     if (!name || !industryVal) return
     if (skipIfFilled && competitorsRaw.trim()) return
+    // 경쟁사 추론은 아직 한국 시장 기준이다(한국어 이름 · 같은 시군구 · 「국내」) — 해외 브랜드에 돌리면 한국 관광공사 같은 엉뚱한
+    // 곳이 나온다(2026-12-08 실측). 해외판 경쟁사 추천이 들어가기 전까지는 직접 입력을 안내한다.
+    if (intl) {
+      setCompMode('manual')
+      setCompMsg('해외 브랜드는 경쟁사 자동 추천을 아직 지원하지 않습니다 — 경쟁 브랜드의 영어 공식 이름과 도메인을 직접 입력해 주세요.')
+      return
+    }
     // 처음 채울 때도 함께 측정하는 수까지만 — 6번째부터는 측정하지 않는 「대기」가 된다.
     const fill = (list: { name: string; domain?: string }[]) =>
       setCompetitorsRaw(
@@ -936,7 +1058,11 @@ export default function BrandOnboarding() {
     setCompetitorsRaw('')
     setCompMsg(null)
     setMarketScope('local')
+    // 질문 언어는 아래에서 판별한 시장으로 고른다 — 다른 브랜드를 새로 조회했으니 앞 브랜드에서 사람이 고른 언어는 잊는다.
     setQuestionLanguage('ko')
+    setLangTouched(false)
+    setMarket(null)
+    setFieldSrc({ brandName: 'typed' })
     setCompMode('auto')
     setBuyer('')
     setScopeTouched(false)
@@ -950,18 +1076,28 @@ export default function BrandOnboarding() {
     setQpMsg(null)
     setBusy(true)
     try {
-      const res = await fetch('/api/infer?kind=identify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ brandName: name, region: hint }),
-      })
-      const info = (res.ok ? await res.json() : {}) as {
-        brandName?: string
-        domain?: string
-        industry?: string
-        region?: string
-        address?: string
+      type Identified = { brandName?: string; domain?: string; industry?: string; region?: string; address?: string; country?: string }
+      const identify = async (m: InferMarket): Promise<Identified> => {
+        const res = await fetch('/api/infer?kind=identify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ brandName: name, region: hint, market: m }),
+        })
+        return (res.ok ? await res.json() : {}) as Identified
       }
+      // 한글 상호 · 한글 지역 힌트면 지금까지처럼 한국판으로 묻는다. 로마자 상호는 해외판으로 먼저 묻고, 추론한 나라가 한국이거나
+      // 모르면 한국판으로 다시 묻는다(영문 상호를 쓰는 한국 브랜드 — 이 경우만 한 번 더 부른다).
+      let info: Identified
+      let found: BrandMarket
+      if (hasHangul(name) || hasHangul(hint)) {
+        info = await identify('kr')
+        found = detectBrandMarket({ domain: info.domain, brandName: name })
+      } else {
+        const abroad = await identify('intl')
+        found = detectBrandMarket({ domain: abroad.domain, country: abroad.country, brandName: name })
+        info = found.foreign ? abroad : await identify('kr')
+      }
+      applyMarket(found)
       const resolvedName = info.brandName || name
       // 업종이 비면 상호에서 결정적으로 보강(경쟁사 추론까지 이어지게).
       const resolvedIndustry = info.industry || industryFromName(resolvedName)
@@ -978,11 +1114,18 @@ export default function BrandOnboarding() {
       setIndustry(resolvedIndustry)
       setRegion(resolvedRegion)
       setAddress(info.address || '')
+      setFieldSrc({
+        brandName: 'typed',
+        ...(info.domain ? { domain: 'search' as const } : {}),
+        ...(info.industry ? { industry: 'search' as const } : {}),
+        ...(info.region ? { region: 'search' as const } : resolvedRegion ? { region: 'typed' as const } : {}),
+        ...(info.address ? { address: 'search' as const } : {}),
+      })
       setExtracted(true)
 
-      const scope = await resolveScope(resolvedName, resolvedIndustry, '', true)
+      const scope = await resolveScope(resolvedName, resolvedIndustry, '', true, found.foreign)
       const compRegion = scope.marketScope === 'local' ? resolvedRegion : NATIONAL_REGION
-      await autoFillCompetitors(resolvedName, resolvedIndustry, compRegion, info.domain || '', false, scope)
+      await autoFillCompetitors(resolvedName, resolvedIndustry, compRegion, info.domain || '', false, scope, found.foreign)
 
       if (!info.domain) {
         setError(
@@ -1133,6 +1276,13 @@ export default function BrandOnboarding() {
 
   // 도메인은 선택 — 홈페이지 없는 브랜드(상호 기반)도 등록·측정할 수 있게 한다(브랜드 소유 인용률만 0이 됨).
   const ready = Boolean(tenant.brandName && tenant.industry && tenant.region)
+  // 해외 브랜드에서 자동 채우기가 못 채운 칸 — 등록을 막지는 않고 알린다(국내 브랜드는 지금처럼 * 표시만).
+  const intlGaps = [
+    !brandName.trim() && '브랜드명',
+    !domain.trim() && '대표 도메인',
+    !industry.trim() && '업종',
+    !region.trim() && '지역',
+  ].filter((v): v is string => Boolean(v))
   const canSuggestComp = Boolean(brandName.trim() && industry.trim())
   const json = JSON.stringify(tenant, null, 2)
   // 전환 패널이 어느 입력으로 확인한 것인지 비교하는 열쇠. 사실의 updatedAt은 렌더마다 오늘 날짜(UTC)로 다시 만들어져
@@ -1524,12 +1674,32 @@ export default function BrandOnboarding() {
       <StageShell id="stage-2" code="2" title="브랜드 정보" status={s2}>
         <div className="onboard-grid">
           <label className="field">
-            <span>브랜드명 *</span>
-            <input type="text" value={brandName} onChange={(e) => setBrandName(e.target.value)} placeholder="예: 뷰성형외과" />
+            <span>
+              브랜드명 * <SourceTag src={fieldSrc.brandName} />
+            </span>
+            <input
+              type="text"
+              value={brandName}
+              onChange={(e) => {
+                setBrandName(e.target.value)
+                markSrc('brandName', 'typed')
+              }}
+              placeholder="예: 뷰성형외과"
+            />
           </label>
           <label className="field">
-            <span>대표 도메인 (선택)</span>
-            <input type="text" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="예: viewclinic.com" />
+            <span>
+              대표 도메인 (선택) <SourceTag src={fieldSrc.domain} />
+            </span>
+            <input
+              type="text"
+              value={domain}
+              onChange={(e) => {
+                setDomain(e.target.value)
+                markSrc('domain', 'typed')
+              }}
+              placeholder="예: viewclinic.com"
+            />
             <span className="hint">홈페이지가 있으면 넣으세요 — 브랜드 소유 인용률 측정에 쓰입니다. 없어도 등록됩니다.</span>
           </label>
           <fieldset className="field span2 scope-pick">
@@ -1591,13 +1761,27 @@ export default function BrandOnboarding() {
                 ] as const
               ).map(([id, title, desc]) => (
                 <label key={id} className={`lang-option${questionLanguage === id ? ' on' : ''}`}>
-                  <input type="radio" name="question-language" checked={questionLanguage === id} onChange={() => setQuestionLanguage(id)} />
+                  <input type="radio" name="question-language" checked={questionLanguage === id} onChange={() => {
+                      setQuestionLanguage(id)
+                      setLangTouched(true)
+                    }}
+                  />
                   <span>
                     <b>{title}</b> <span className="hint">{desc}</span>
                   </span>
                 </label>
               ))}
             </div>
+            {market && (
+              <span className="hint">
+                자동 판별: {marketLabel(market)}
+                {market.foreign
+                  ? langTouched && questionLanguage === 'ko'
+                    ? ' — 해외 브랜드지만 한국어로 고르셨습니다(한국인 고객이 한국어로 묻는 경우).'
+                    : ' — 해외 브랜드라 영어를 골랐습니다. 바꿀 수 있습니다.'
+                  : ''}
+              </span>
+            )}
             {questionLanguage === 'en' && (
               <span className="hint">
                 영어로 재는 브랜드는 한국어 측정과 따로 비교합니다 — 지역 뒤에 「{EN_REGION_TAG.trim()}」, 브랜드 id 뒤에 「{EN_ID_SUFFIX}」가
@@ -1607,12 +1791,17 @@ export default function BrandOnboarding() {
             )}
           </fieldset>
           <label className="field">
-            <span>업종 *</span>
+            <span>
+              업종 * <SourceTag src={fieldSrc.industry} />
+            </span>
             <input
               type="text"
               list="cohort-industries"
               value={industry}
-              onChange={(e) => setIndustry(e.target.value)}
+              onChange={(e) => {
+                setIndustry(e.target.value)
+                markSrc('industry', 'typed')
+              }}
               placeholder="예: 성형외과"
             />
             <datalist id="cohort-industries">
@@ -1628,14 +1817,19 @@ export default function BrandOnboarding() {
             )}
           </label>
           <label className="field">
-            <span>지역 *</span>
+            <span>
+              지역 * <SourceTag src={fieldSrc.region} />
+            </span>
             {marketScope === 'local' ? (
               <input
                 type="text"
                 list="cohort-regions"
                 value={region}
-                onChange={(e) => setRegion(e.target.value)}
-                placeholder="예: 서울 강남"
+                onChange={(e) => {
+                  setRegion(e.target.value)
+                  markSrc('region', 'typed')
+                }}
+                placeholder={market?.foreign ? '예: 에스토니아 탈린' : '예: 서울 강남'}
               />
             ) : (
               <input type="text" value={NATIONAL_REGION} readOnly aria-readonly="true" className="scope-region-locked" />
@@ -1717,13 +1911,18 @@ export default function BrandOnboarding() {
             </span>
           </label>
           <label className="field span2">
-            <span>주소 (Fact Graph · 선택)</span>
+            <span>
+              주소 (Fact Graph · 선택) <SourceTag src={fieldSrc.address} />
+            </span>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'stretch' }}>
               <input
                 type="text"
                 value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="예: 서울 강남구 봉은사로 107"
+                onChange={(e) => {
+                  setAddress(e.target.value)
+                  markSrc('address', 'typed')
+                }}
+                placeholder={market?.foreign ? '예: Niguliste 2, 10146 Tallinn, Estonia' : '예: 서울 강남구 봉은사로 107'}
                 style={{ flex: 1 }}
               />
               {addrLookupOn && (
@@ -2016,6 +2215,12 @@ export default function BrandOnboarding() {
               )}
               {qpMsg && <p className="hint">{qpMsg}</p>}
             </fieldset>
+          )}
+          {market?.foreign && !registered && intlGaps.length > 0 && (
+            <p className="hint onboard-check-needed" role="status">
+              ⚠ 확인 필요 — 해외 브랜드라 자동으로 못 채운 칸이 있습니다: {intlGaps.join(' · ')}. 등록은 할 수 있지만 맞는 값을 넣으면
+              측정이 정확해집니다.
+            </p>
           )}
           <div className="onboard-register-actions">
             {canRegister && !registered && (

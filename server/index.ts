@@ -13,6 +13,7 @@ import { readPublishSettings, updatePublishSettings } from './publishSettingsSto
 import { createExtraArticle, ExtraArticlesError, patchExtraArticle, readExtraArticles } from './extraArticles.js';
 import { checkProbeAction, readProbePlan, writerGroupOf } from './probePlanStore.js';
 import { normalizePublishSettings } from '../src/lib/publishSettings.js';
+import { inferMarketOf } from '../src/lib/brandMarket.js';
 import { MARKET_SCOPES, type MarketScope } from '../src/prompts/types.js';
 import { fetchAiReferrals } from './gaReferrals.js';
 import { ciSyncEnabled, describeRepo, syncFromCi } from './ciSync.js';
@@ -3420,7 +3421,7 @@ app.post('/api/infer', async (req, res) => {
         res.status(400).json({ error: 'domain이 필요합니다.' });
         return;
       }
-      res.json(await inferBrandFromDomain(domain));
+      res.json(await inferBrandFromDomain(domain, inferMarketOf(req.body?.market)));
       return;
     }
     if (kind === 'aliases') {
@@ -3445,7 +3446,7 @@ app.post('/api/infer', async (req, res) => {
         res.status(400).json({ error: 'brandName이 필요합니다.' });
         return;
       }
-      res.json(await inferBrandFromName(brandName, region));
+      res.json(await inferBrandFromName(brandName, region, inferMarketOf(req.body?.market)));
       return;
     }
     const text = typeof req.body?.text === 'string' ? req.body.text : '';
@@ -3454,7 +3455,7 @@ app.post('/api/infer', async (req, res) => {
       res.status(400).json({ error: 'text가 필요합니다.' });
       return;
     }
-    res.json(await inferBrandFields(text, brandName));
+    res.json(await inferBrandFields(text, brandName, inferMarketOf(req.body?.market)));
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }

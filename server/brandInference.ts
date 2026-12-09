@@ -7,6 +7,7 @@ import { OpenAiJudgeClient } from './engines/openaiJudgeClient.js';
 import { parseJsonLoose } from './jsonParse.js';
 import { MARKET_SCOPES, type MarketScope, type QuestionProfile } from '../src/prompts/types.js';
 import { normalizeQuestionProfile } from '../src/prompts/b1-question-bank.js';
+import type { InferMarket } from '../src/lib/brandMarket.js';
 
 // 한국 도로명/지번 주소 패턴 (온보딩 폼의 것과 동일) — 그라운딩 응답에서 주소만 검증·추출.
 const KR_ADDRESS =
@@ -24,9 +25,10 @@ const EMPTY: InferredBrandFields = { industry: '', region: '', address: '' };
  * 온보딩 보조 — 수집된 페이지 텍스트에서 업종·지역·주소를 Gemini로 추론한다.
  * GEMINI_API_KEY가 없거나 실패하면 빈 값으로 강등한다(사용자가 직접 입력).
  */
-export async function inferBrandFields(pageText: string, brandName = ''): Promise<InferredBrandFields> {
+export async function inferBrandFields(pageText: string, brandName = '', market: InferMarket = 'kr'): Promise<InferredBrandFields> {
   const text = pageText.trim();
   if (!text || !process.env.GEMINI_API_KEY) return EMPTY;
+  if (market === 'intl') return inferIntlFieldsFromText(text, brandName);
 
   const system =
     '당신은 한국 비즈니스 웹페이지에서 업종·지역·주소를 뽑아내는 도우미입니다. 반드시 JSON 객체만 반환하세요.';
@@ -98,8 +100,18 @@ export async function inferAddressViaSearch(brandName: string, region = ''): Pro
  */
 export async function inferBrandFromDomain(
   domain: string,
-): Promise<{ brandName: string; industry: string; region: string; address: string }> {
+  market: InferMarket = 'kr',
+): Promise<{ brandName: string; industry: string; region: string; address: string; country?: string }> {
   const EMPTY_DOMAIN = { brandName: '', industry: '', region: '', address: '' };
+  if (market === 'intl') {
+    if (!domain.trim()) return { ...EMPTY_DOMAIN, country: '' };
+    // 사이트가 내세우는 브랜드를 묻는다 — 그냥 「주인」을 물으면 운영 회사가 나왔다(myhelsinki.fi → Helsinki Partners, 2026-12-09).
+    const got = await inferIntlBrand(
+      `Website domain: "${domain.trim()}"\nIdentify the brand this website presents itself as — the name shown on the site (its site name or logo), not its parent or operating company.`,
+      'inferBrandFromDomain',
+    );
+    return { brandName: got.brandName, industry: got.industry, region: got.region, address: got.address, country: got.country };
+  }
   if (!process.env.GEMINI_API_KEY || !domain.trim()) return EMPTY_DOMAIN;
 
   const system =
@@ -156,10 +168,27 @@ brandName은 공식 한국어 브랜드명(예: "뷰클리닉"), industry는 짧
 export async function inferBrandFromName(
   brandName: string,
   region = '',
-): Promise<{ brandName: string; domain: string; industry: string; region: string; address: string }> {
+  market: InferMarket = 'kr',
+): Promise<{ brandName: string; domain: string; industry: string; region: string; address: string; country?: string }> {
   const seed = { brandName: brandName.trim(), domain: '', industry: '', region: region.trim(), address: '' };
   // 엔진이 하나라도 있으면 시도한다. 전에는 GEMINI 키가 없으면 곧바로 포기했다.
-  if ((!process.env.GEMINI_API_KEY && !process.env.OPENAI_API_KEY) || !brandName.trim()) return seed;
+  if ((!process.env.GEMINI_API_KEY && !process.env.OPENAI_API_KEY) || !brandName.trim()) return market === 'intl' ? { ...seed, country: '' } : seed;
+  if (market === 'intl') {
+    const got = await inferIntlBrand(
+      `Organisation name: "${brandName.trim()}"${region.trim() ? ` (location hint: ${region.trim()})` : ''}\nIdentify this organisation and its official website.`,
+      'inferBrandFromName',
+      true,
+    );
+    // 사람이 친 상호가 seed다 — 추론이 이름을 못 주면 친 이름을 그대로 둔다. 지역 힌트도 같다.
+    return {
+      brandName: got.brandName || seed.brandName,
+      domain: got.domain ? await verifiedDomain(got.domain) : '',
+      industry: got.industry,
+      region: got.region || seed.region,
+      address: got.address,
+      country: got.country,
+    };
+  }
 
   const system =
     '당신은 한국 상호(브랜드명)로 그 사업체의 공식 정보를 찾아주는 도우미입니다. 반드시 JSON만 반환하고, 확실하지 않은 값은 ""로 두세요. 도메인·주소를 지어내지 마세요.';
@@ -238,6 +267,95 @@ export async function inferBrandFromName(
   if (!merged.address) {
     const addr = await inferAddressViaSearch(merged.brandName || brandName, merged.region || region);
     if (addr) merged.address = addr;
+  }
+  return merged;
+}
+
+/*
+ * ── 해외 브랜드(market 'intl') ──────────────────────────────────────────────
+ * 위 한국판 프롬프트는 「공식 한국어 상호」 · 「시/도 + 시군구」 · 한국 도로명 주소를 요구한다. 해외 브랜드를 넣으면 이름이 한국어 음역
+ * (visittallinn.ee → 「비짓 탈린」)으로 바뀌고 지역 · 주소가 빈다(2026-12-08~09 실측). 해외판은 이름을 사이트에 쓰인 그대로 받고,
+ * 지역은 「나라 도시」(한국어), 주소는 현지 표기 그대로 받는다. 업종은 앱 화면 · 코호트 기준에 맞춰 한국어 명사로 둔다.
+ * 한국판은 건드리지 않는다(회귀 위험).
+ */
+const INTL_SCHEMA = `{"brandName": string, "domain": string, "industry": string, "country": string, "region": string, "address": string}`;
+const INTL_RULES = `- brandName: the official name exactly as the organisation writes it on its own website, in its original script (e.g. "Visit Tallinn"). Never a Korean transliteration.
+- domain: its official website domain only (e.g. "visittallinn.ee"). "" if unsure. Social media or directory pages are not its domain.
+- industry: a short KOREAN noun for its business (e.g. "관광청", "호텔", "치과", "미술관").
+- country: ISO 3166-1 alpha-2 code of the country where it is based (e.g. "EE", "GB").
+- region: KOREAN "country city" (e.g. "에스토니아 탈린", "영국 런던").
+- address: its official street address exactly as written locally (e.g. "Niguliste 2, 10146 Tallinn, Estonia"). "" if unknown.
+Use "" for anything you are not sure about. Never invent a domain or an address.`;
+
+type IntlBrand = { brandName: string; domain: string; industry: string; country: string; region: string; address: string };
+
+function intlFields(parsed: Partial<Record<keyof IntlBrand, unknown>> | null | undefined): IntlBrand {
+  const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const country = s(parsed?.country).toUpperCase();
+  return {
+    brandName: s(parsed?.brandName),
+    domain: s(parsed?.domain),
+    industry: s(parsed?.industry),
+    country: /^[A-Z]{2}$/.test(country) ? country : '',
+    region: s(parsed?.region),
+    address: s(parsed?.address),
+  };
+}
+
+/**
+ * 해외 브랜드 식별 — 검색 붙은 엔진(Gemini · ChatGPT)부터 순수 추론까지 한 바퀴를 다 돌려 칸마다 첫 값을 모은다(inferBrandFromName과 같은 방식).
+ * 도메인 경로도 이렇게 한다 — 한 엔진 한 번 실패에 칸이 통째로 비었다(visittallinn.ee: 12-08 모두 빈 값, 12-09 채워짐).
+ */
+async function inferIntlBrand(subject: string, label: string, wantDomain = false): Promise<IntlBrand> {
+  const merged: IntlBrand = { brandName: '', domain: '', industry: '', country: '', region: '', address: '' };
+  const system = 'You identify organisations worldwide for a brand-visibility tool. Return only a JSON object. Never invent values.';
+  const user = `${subject}
+Answer in JSON with this schema: ${INTL_SCHEMA}
+${INTL_RULES}
+Return JSON only — no explanation, markdown or code fences.`;
+  const steps: { label: string; make: () => EngineClient }[] = [];
+  if (process.env.GEMINI_API_KEY) steps.push({ label: 'Gemini 그라운딩', make: () => new GeminiEngineClient() });
+  if (process.env.OPENAI_API_KEY) steps.push({ label: 'ChatGPT 그라운딩', make: () => new OpenAiEngineClient() });
+  if (process.env.OPENAI_API_KEY) steps.push({ label: 'ChatGPT 추론', make: () => new OpenAiJudgeClient() });
+  if (process.env.GEMINI_API_KEY) steps.push({ label: 'Gemini 추론', make: () => new GeminiJudgeClient() });
+  const enough = () => Boolean(merged.brandName && merged.industry && merged.region && merged.country && (!wantDomain || merged.domain));
+  for (let round = 0; round < 2 && !enough(); round += 1) {
+    for (const step of steps) {
+      try {
+        const got = intlFields(parseJsonLoose<Partial<Record<keyof IntlBrand, unknown>>>((await step.make().call({ system, user })).text));
+        for (const k of Object.keys(merged) as (keyof IntlBrand)[]) merged[k] ||= got[k];
+      } catch (err) {
+        console.error(`[${label}] ${step.label} 실패:`, err instanceof Error ? err.message : err);
+      }
+      if (enough()) break;
+    }
+  }
+  return merged;
+}
+
+/** 해외 브랜드 페이지 본문 → 업종 · 지역 · 주소. 한국판(inferBrandFields)처럼 추론만 쓰고(본문이 근거), 칸마다 첫 값을 모은다. */
+async function inferIntlFieldsFromText(text: string, brandName: string): Promise<InferredBrandFields> {
+  const system = 'You read an organisation\'s web page and extract facts for a brand-visibility tool. Return only a JSON object. Never invent values.';
+  const user = `Below is text from the website of ${brandName ? `"${brandName}"` : 'an organisation'}.
+Answer in JSON with this schema: {"industry": string, "region": string, "address": string}
+- industry: a short KOREAN noun for its business (e.g. "관광청", "호텔", "치과").
+- region: KOREAN "country city" where it is based (e.g. "에스토니아 탈린", "영국 런던").
+- address: its street address exactly as written on the page. "" if the page has none.
+Return JSON only.
+
+--- page text ---
+${text.slice(0, 4000)}`;
+  const merged: InferredBrandFields = { industry: '', region: '', address: '' };
+  const judge = new GeminiJudgeClient();
+  for (let attempt = 1; attempt <= 3 && !(merged.industry && merged.region); attempt += 1) {
+    try {
+      const got = intlFields(parseJsonLoose<Partial<Record<keyof IntlBrand, unknown>>>((await judge.call({ system, user })).text));
+      merged.industry ||= got.industry;
+      merged.region ||= got.region;
+      merged.address ||= got.address;
+    } catch (err) {
+      console.error('[inferBrandFields:intl] Gemini 호출 실패:', err instanceof Error ? err.message : err);
+    }
   }
   return merged;
 }

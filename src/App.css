@@ -1070,6 +1070,30 @@
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
+/* 등록 2단계 칸 값의 출처(BrandOnboarding.tsx SourceTag) — 자동으로 채운 값을 사람이 확인하게 한다. */
+.field-source {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 2px;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+.field-source.is-search {
+  color: var(--info);
+  background: var(--info-soft);
+  border-color: transparent;
+}
+.onboard-check-needed {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-radius: 2px;
+}
 /* 시장 범위(BrandOnboarding.tsx SCOPE_OPTIONS) — 지역 · 경쟁사 · 질문지가 이 값을 따른다. */
 .onboard-grid .scope-pick {
   margin: 0;

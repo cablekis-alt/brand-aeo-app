@@ -1,5 +1,6 @@
 import { inferAddressViaSearch, inferAliases, inferBrandFields, inferBrandFromDomain, inferBrandFromName, inferCompetitors, inferMarketScope, inferQuestionProfile } from '../server/brandInference.js';
 import { MARKET_SCOPES, type MarketScope } from '../src/prompts/types.js';
+import { inferMarketOf } from '../src/lib/brandMarket.js';
 import { canTriggerRemoteMeasure, triggerGithubInfer } from '../server/githubMeasure.js';
 import { markInferPending, readInferResult, slugFromDomain } from '../server/inferResults.js';
 import { sendJson } from '../server/httpJson.js';
@@ -130,7 +131,7 @@ export default async function handler(req: JsonRequest, res: JsonResponse) {
         sendJson(res, 400, { error: 'domain이 필요합니다.' });
         return;
       }
-      sendJson(res, 200, await inferBrandFromDomain(domain));
+      sendJson(res, 200, await inferBrandFromDomain(domain, inferMarketOf(body.market)));
       return;
     }
     if (kind === 'aliases') {
@@ -152,7 +153,7 @@ export default async function handler(req: JsonRequest, res: JsonResponse) {
         sendJson(res, 400, { error: 'brandName이 필요합니다.' });
         return;
       }
-      sendJson(res, 200, await inferBrandFromName(brandName, str(body.region)));
+      sendJson(res, 200, await inferBrandFromName(brandName, str(body.region), inferMarketOf(body.market)));
       return;
     }
     // 기본: 브랜드 필드 추론
@@ -161,7 +162,7 @@ export default async function handler(req: JsonRequest, res: JsonResponse) {
       sendJson(res, 400, { error: 'text가 필요합니다.' });
       return;
     }
-    sendJson(res, 200, await inferBrandFields(text, str(body.brandName)));
+    sendJson(res, 200, await inferBrandFields(text, str(body.brandName), inferMarketOf(body.market)));
   } catch (err) {
     sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
   }
