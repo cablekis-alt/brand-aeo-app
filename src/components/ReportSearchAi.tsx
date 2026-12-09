@@ -103,6 +103,11 @@ function SurfaceBody({ row, summary: s, brandName }: { row: Row; summary: AioRun
           </dd>
         </div>
       </dl>
+      {s.stripped && s.stripped.slots > 0 && (
+        <p className="rsa-stale">
+          검색 결과에서 이름이 지워진 자리가 {s.stripped.slots}곳({s.stripped.answers}개 답) 있어요 — 지워진 이름은 되살릴 수 없어 언급 수는 최소값이에요.
+        </p>
+      )}
       {rivals && (
         <div className="table-wrap">
           <table className="rsa-rivals">

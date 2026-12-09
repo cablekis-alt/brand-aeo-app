@@ -25,6 +25,7 @@ import type { ConditionDiff } from '../lib/comparability'
 import { formatMoney } from '../lib/engineCost'
 import {
   AIO_CELL,
+  AIO_COUNTRIES,
   AIO_DROP_FROM,
   AIO_REASON_TEXT,
   AIO_STATUS_LABEL,
@@ -36,6 +37,7 @@ import {
   judgeCostOf,
   pctText,
   ratioText,
+  type AioCountry,
   type AioRatio,
   type AioPostTableRow,
   type AioReason,
@@ -79,7 +81,32 @@ function useSay(): (text: string) => string {
   return useCallback((text: string) => forSurface(text, sf), [sf])
 }
 /** 검색 위치 글 — 네이버는 위치 칸이 없다(지역은 질문 문장에서 읽는다). */
-const locationText = (sf: AioSurface, location: string | null) => (sf.usesLocation ? (location ?? '없음(나라 전체)') : '없음(지역은 질문 문장에서)')
+/** 이름 빠진 자리 안내 — 검색 서비스가 지운 이름은 되살릴 수 없어 언급 · 경쟁사 수가 최소값이다. 옛 서버(칸 없음)는 비운다. */
+const strippedNote = (s: AioRunSummary) =>
+  s.stripped && s.stripped.slots > 0 ? ` · 이름 빠진 자리 ${s.stripped.slots}곳(${s.stripped.answers}개 답) — 언급 수는 최소값` : ''
+const countryText = (c: AioCountry) => `${AIO_COUNTRIES[c].label} 구글(${AIO_COUNTRIES[c].google_domain})`
+const locationText = (sf: AioSurface, location: string | null, country?: AioCountry | null) =>
+  !sf.usesLocation
+    ? '없음(지역은 질문 문장에서)'
+    : country && country !== 'kr'
+      ? `${countryText(country)} · ${location ?? '나라 전체'}`
+      : (location ?? '없음(나라 전체)')
+
+/** 영어 질문 브랜드의 검색 나라 고르기(검색 0) — 바꾸면 지난 회차와 「같은 조건」이 끊긴다. */
+function CountryPick({ st, saving, onCountry }: { st: GoogleAioStatus; saving: boolean; onCountry: (c: AioCountry) => void }) {
+  const list = st.countries ?? []
+  if (list.length === 0) return null
+  return (
+    <fieldset className="gaio-country">
+      <legend>검색 나라 — 영어 질문이라 영어권 구글에서 잽니다. 바꾸면 지난 회차와 같은 조건 비교가 끊겨요.</legend>
+      {list.map((c) => (
+        <label key={c}>
+          <input type="radio" name="gaio-country" checked={st.country === c} disabled={saving} onChange={() => onCountry(c)} /> {countryText(c)}
+        </label>
+      ))}
+    </fieldset>
+  )
+}
 /** 질문을 그 검색 면에서 직접 보는 주소. */
 const searchUrl = (sf: AioSurface, query: string) =>
   sf.id === 'naver' ? `https://search.naver.com/search.naver?query=${encodeURIComponent(query)}` : `https://www.google.co.kr/search?q=${encodeURIComponent(query)}&hl=ko&gl=kr`
@@ -158,7 +185,7 @@ function SummaryTiles({ summary }: { summary: AioRunSummary }) {
       label: say('AI 개요 속 언급'),
       value: pctText(summary.mention),
       sub: say(
-        `${summary.mention.rate === null ? '판정된 개요가 없어요' : ratioText(summary.mention)}${summary.judgeUnknown - summary.noText > 0 ? ` · 판정 불가 ${summary.judgeUnknown - summary.noText}` : ''}${summary.noText > 0 ? ` · 본문 없는 개요 ${summary.noText}(판정 안 함)` : ''}`,
+        `${summary.mention.rate === null ? '판정된 개요가 없어요' : ratioText(summary.mention)}${summary.judgeUnknown - summary.noText > 0 ? ` · 판정 불가 ${summary.judgeUnknown - summary.noText}` : ''}${summary.noText > 0 ? ` · 본문 없는 개요 ${summary.noText}(판정 안 함)` : ''}${strippedNote(summary)}`,
       ),
     },
     {
@@ -459,7 +486,7 @@ function RunDetail({ detail, loading, error }: { detail: GoogleAioRunDetail | nu
           <h3>{kstStamp(run.startedAt)} 회차 자세히</h3>
           {run.stopMessage && <p className="gaio-fine">멈춘 까닭 — {run.stopMessage}</p>}
           <p className="gaio-fine">
-            검색 위치 {locationText(sf, run.conditions.location)} · 질문지 {run.conditions.questionBankVersion} · 판정 {aioJudgeLabel(run.conditions.judgeEngine)}
+            검색 위치 {locationText(sf, run.conditions.location, run.conditions.country)} · 질문지 {run.conditions.questionBankVersion} · 판정 {aioJudgeLabel(run.conditions.judgeEngine)}
             {run.conditions.judgeModel ? `(${run.conditions.judgeModel})` : ''}
           </p>
           <p className="gaio-fine">
@@ -975,6 +1002,20 @@ function GoogleAioScreen({ tenantId, brandName }: { tenantId: string; brandName:
       .finally(() => setSavingSwitch(false))
   }
 
+  const saveCountry = (country: AioCountry) => {
+    if (savingTarget || !st) return
+    setSavingTarget(true)
+    saveAioTarget(tenantId, st.target === true, api, country)
+      .then(
+        async () => {
+          setNote({ text: `검색 나라를 ${countryText(country)}로 바꿨어요 — 검색은 하지 않았어요.`, alert: false })
+          await refresh()
+        },
+        (err: unknown) => setNote({ text: `검색 나라를 저장하지 못했어요 — ${message(err)}`, alert: true }),
+      )
+      .finally(() => setSavingTarget(false))
+  }
+
   const saveTarget = (include: boolean) => {
     if (savingTarget) return
     setSavingTarget(true)
@@ -1044,6 +1085,7 @@ function GoogleAioScreen({ tenantId, brandName }: { tenantId: string; brandName:
             onEnable={() => setEnableAsk(true)}
             onDisable={() => saveSwitch(false)}
             onTarget={saveTarget}
+            onCountry={saveCountry}
             onPlan={askPlan}
             onCancel={cancelRun}
             savingSwitch={savingSwitch}
@@ -1137,6 +1179,7 @@ function Control({
   onEnable,
   onDisable,
   onTarget,
+  onCountry,
   onPlan,
   onCancel,
 }: {
@@ -1147,6 +1190,7 @@ function Control({
   onEnable: () => void
   onDisable: () => void
   onTarget: (include: boolean) => void
+  onCountry: (country: AioCountry) => void
   onPlan: (resume: string | null) => void
   onCancel: (runId: string) => void
 }) {
@@ -1195,6 +1239,7 @@ function Control({
       return (
         <>
           <p className="gaio-plain">이 브랜드는 아직 측정 대상이 아니에요. 넣으면 「지금 재기」로 잴 수 있어요 — 넣기만으로는 검색하지 않아요. 점수에는 넣지 않고 정기진단 보고서에 참고로 보여요.</p>
+          <CountryPick st={st} saving={savingTarget} onCountry={onCountry} />
           <div className="gaio-actions">
             <button id="gaio-target" type="button" className="btn" aria-disabled={savingTarget || undefined} onClick={() => !savingTarget && onTarget(true)}>
               측정 대상에 넣기
@@ -1224,7 +1269,7 @@ function Control({
   return (
     <>
       <p className="gaio-state">
-        이 PC: 측정 담당 · 판정 엔진 {st.judge.label} · 검색 위치 {locationText(sf, st.location)} · 질문: 점수에 세는 이름 없는 질문{' '}
+        이 PC: 측정 담당 · 판정 엔진 {st.judge.label} · 검색 위치 {locationText(sf, st.location, st.country)} · 질문: 점수에 세는 이름 없는 질문{' '}
         <button type="button" className="ghost" aria-disabled={savingSwitch || undefined} onClick={() => !savingSwitch && onDisable()}>
           측정 담당에서 빼기
         </button>{' '}
@@ -1232,6 +1277,7 @@ function Control({
           이 브랜드를 측정 대상에서 빼기
         </button>
       </p>
+      <CountryPick st={st} saving={savingTarget} onCountry={onCountry} />
       {blocked && <p className="gaio-blocked">{blocked}</p>}
       <div className="gaio-actions">
         <button id="gaio-now" type="button" className="btn primary" disabled={Boolean(blocked)} aria-disabled={planning || undefined} onClick={() => !planning && onPlan(null)}>
@@ -1288,7 +1334,10 @@ function RunConfirm({ plan, busy, onConfirm, onCancel }: { plan: GoogleAioPlan; 
           판정({plan.judge.label}) 최대 {n(plan.maxJudgeCalls)}회 — {say('AI 개요가 뜬 질문만 판정해요')}(판정 엔진 사용량이 들어요).
         </li>
         {q && <li>{quotaLine(q, sf)}</li>}
-        <li>검색 위치: {sf.usesLocation ? (plan.location ?? '없음(나라 전체 · gl=kr)') : locationText(sf, null)}</li>
+        <li>
+          검색 위치:{' '}
+          {sf.usesLocation && (plan.country ?? 'kr') === 'kr' ? (plan.location ?? '없음(나라 전체 · gl=kr)') : locationText(sf, plan.location, plan.country)}
+        </li>
         <li>
           걸리는 시간 {minutesText(plan.expectedMinutes)} — 앱을 켜 두세요 — 끄면 멈추고 받은 검색만 셉니다.
         </li>

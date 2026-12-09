@@ -56,6 +56,8 @@ import {
   aioCellOf,
   aioConditionDiffs,
   aioConditionSignature,
+  aioCountryFor,
+  strippedSlotsOf,
   aioConditions,
   aioCoverage,
   aioDayText,
@@ -322,6 +324,51 @@ const noResultsFirst = { search_metadata: meta('fake-zero'), search_parameters: 
   ok('조건 서명 — 검색어는 들지 않고 고정 칸 · 위치가 든다', !sig.includes('가짜') && sig.startsWith('google-aio serpapi') && sig.includes('hl=ko') && sig.includes('gl=kr') && sig.includes('google.co.kr') && sig.includes('desktop') && sig.includes(GUNSAN) && /no_?cache|cache/.test(sig), sig)
   ok('조건 서명 — 같은 위치면 같고, 위치가 다르거나 없으면 다르다', sig === aioConditionSignature(GUNSAN) && sig !== aioConditionSignature(null) && sig !== aioConditionSignature('Seoul,South Korea'))
   ok('조건 서명 — 위치 없음도 서명에 적힌다', aioConditionSignature(null).includes('없음'), aioConditionSignature(null))
+  // 검색 나라(2026-12-09) — 한국 서명은 전과 같은 글자여야 지난 회차와 「같은 조건」이 이어진다.
+  ok(
+    '검색 나라 — 한국 서명 · 매개변수는 전과 같은 글자',
+    aioConditionSignature(GUNSAN, 'kr') === `google-aio serpapi hl=ko gl=kr dom=google.co.kr loc=${GUNSAN} dev=desktop cache=off` &&
+      aioConditionSignature(null) === 'google-aio serpapi hl=ko gl=kr dom=google.co.kr loc=없음 dev=desktop cache=off',
+    aioConditionSignature(GUNSAN, 'kr'),
+  )
+  const ukParams = aioSearchParams('best city break', null, 'uk')
+  ok(
+    '검색 나라 — 영국은 google.co.uk · gl=uk · hl=en, 위치 칸 없음 · 서명이 한국과 다르다',
+    ukParams.google_domain === 'google.co.uk' && ukParams.gl === 'uk' && ukParams.hl === 'en' && !('location' in ukParams) && aioConditionSignature(null, 'uk') !== aioConditionSignature(null),
+    ukParams,
+  )
+  ok(
+    '검색 나라 — 한국어 브랜드는 늘 한국, 영어 브랜드는 설정 나라 · 없으면 영국 · 고를 수 없는 값은 영국',
+    aioCountryFor({ tenantId: 'a', questionLanguage: 'ko' }, { a: 'us' }) === 'kr' &&
+      aioCountryFor({ tenantId: 'a' }) === 'kr' &&
+      aioCountryFor({ tenantId: 'a', questionLanguage: 'en' }) === 'uk' &&
+      aioCountryFor({ tenantId: 'a', questionLanguage: 'en' }, { a: 'us' }) === 'us' &&
+      aioCountryFor({ tenantId: 'a', questionLanguage: 'en' }, { a: 'kr' }) === 'uk',
+  )
+  const cKr = aioConditions({ startedAt: '2026-12-09T03:00:00Z', location: null, bankVersion: 'v1', questionSet: { scope: 'scored-agnostic', ids: ['c1-001'], hash: 'h' }, judgeEngine: null, judgeModel: null })
+  const cUk = aioConditions({ startedAt: '2026-12-09T03:00:00Z', location: null, country: 'uk', bankVersion: 'v1', questionSet: { scope: 'scored-agnostic', ids: ['c1-001'], hash: 'h' }, judgeEngine: null, judgeModel: null })
+  ok('검색 나라 — 한국 회차는 country 칸이 없고(전 파일 모양), 영국 회차는 country · 서명에 적힌다', !('country' in cKr) && cUk.country === 'uk' && /gl=uk/.test(cUk.modelsUsed.google_aio ?? Object.values(cUk.modelsUsed)[0]), [cKr, cUk])
+  const setOk = parseAioSettings({ format: 'google-aio-settings/1', enabled: true, tenants: ['visit-en'], countries: { 'visit-en': 'us' } })
+  const setBad = parseAioSettings({ format: 'google-aio-settings/1', countries: { 'visit-en': 'fr' } })
+  ok('검색 나라 — 설정 파일 countries를 읽고, 모르는 나라는 오류(짐작하지 않는다)', setOk.ok && setOk.settings.countries['visit-en'] === 'us' && !setBad.ok, [setOk, setBad])
+
+  // 이름 빠진 자리 — SerpAPI가 엔터티 칩 이름을 지운 흔적만 센다(짐작으로 채우지 않는다).
+  const slotCases: [string, number][] = [
+    ['- , Estonia: Stroll through the medieval Old Town.', 1],
+    ['- (Germany): Tucked into northern Bavaria.', 1],
+    ['- & Stockholm: Lean into winter hygge.', 1],
+    ['Compact cities like , , or Porto work smoothly.', 2],
+    ['Christmas markets in and Copenhagen.', 1],
+    ['- (Belgium) or (Scotland): classic breaks.', 2],
+    ['City | Cultural Vibe | Crowd Feel\nMedieval canals | Noticeably calmer\nBologna | Porticos | Less hectic', 1],
+    ['- Tallinn, Estonia: medieval Old Town.', 0],
+    ['Santa Claus Village , ride a husky.', 0],
+    ['- (주)에이아이오투오는 구매 협상 솔루션입니다.', 0],
+    ['관광지 | 운영시간 | 입장료 | 비고\n초원사진관 | 09:00–21:30 | 무료', 0],
+    ['근대역사박물관 , 초원사진관 , 경암동 철길마을', 0],
+  ]
+  const slotBad = slotCases.filter(([t, n]) => strippedSlotsOf(t) !== n).map(([t, n]) => [t, n, strippedSlotsOf(t)])
+  ok('이름 빠진 자리 — 영어 빈자리는 세고, 이름이 있는 줄 · 한국어 괄호 · 한글 표의 빈 끝 칸은 세지 않는다', slotBad.length === 0, slotBad)
 }
 
 // ── A2. 질문 고르기 · 지문 · 시작 조건 M ──────────────────────────────────────────────────────
@@ -2125,12 +2172,48 @@ try {
   const tOut = await call('PUT', '/api/google-aio/vaio-x/target', { include: false })
   const afterOut = JSON.parse(readFileSync(SETTINGS_B, 'utf8')) as { enabled?: boolean; tenants?: string[] }
   ok('B 대상 빼기 — 목록에서 뺌 · 켜짐 그대로 · 다른 브랜드 순서 그대로', tOut.status === 200 && tOut.body.target === false && same(afterOut.tenants, ['vaio-a', 'vaio-n', 'vaio-nobank']) && afterOut.enabled === true, [tOut.body, afterOut])
-  const tEn = await call('PUT', '/api/google-aio/vaio-en/target', { include: true })
-  const sEn = await status('vaio-en')
+  // 영어 질문 브랜드(2026-12-09 바뀜) — 구글은 영어권 나라 단위로 잰다(기본 영국, 영국 · 미국만 고름). 한국어 브랜드는 나라를 고르지 못한다.
+  const sEn0 = await status('vaio-en')
   ok(
-    'B 대상 — 영어 질문 브랜드는 넣지 않는다(400 · 까닭) · 상태 eligible false · 까닭',
-    tEn.status === 400 && /영어 질문/.test(tEn.body.error ?? '') && sEn.body.eligible === false && /영어 질문/.test(sEn.body.eligibleMessage ?? '') && !(JSON.parse(readFileSync(SETTINGS_B, 'utf8')) as { tenants: string[] }).tenants.includes('vaio-en'),
-    [tEn.status, tEn.body, sEn.body.eligibleMessage],
+    'B 영어 브랜드 — 넣을 수 있음(eligible) · 기본 영국 구글(gl=uk · google.co.uk · hl=en) · 고를 나라 영국 · 미국',
+    sEn0.body.eligible === true && sEn0.body.country === 'uk' && same(sEn0.body.countries, ['uk', 'us']) && sEn0.body.target === false,
+    [sEn0.body.eligible, sEn0.body.eligibleMessage, sEn0.body.country, sEn0.body.countries],
+  )
+  const badCountry = [
+    await call('PUT', '/api/google-aio/vaio-en/target', { include: true, country: 'fr' }),
+    await call('PUT', '/api/google-aio/vaio-en/target', { include: true, country: 'kr' }),
+    await call('PUT', '/api/google-aio/vaio-a/target', { include: true, country: 'uk' }),
+  ]
+  ok('B 영어 브랜드 — 나라는 영국 · 미국만, 한국어 브랜드는 나라를 못 고른다(400)', badCountry.every((r) => r.status === 400), badCountry.map((r) => [r.status, r.body.error]))
+  const tEn = await call('PUT', '/api/google-aio/vaio-en/target', { include: true, country: 'us' })
+  const sEn = await status('vaio-en')
+  const enFile = JSON.parse(readFileSync(SETTINGS_B, 'utf8')) as { tenants: string[]; countries?: Record<string, string>; enabled?: boolean }
+  ok(
+    'B 영어 브랜드 넣기 + 미국 — 목록에 더함 · 파일 countries에 적음 · 켜짐 그대로 · 서명 gl=us · google.com · hl=en · 위치 없음',
+    tEn.status === 200 &&
+      enFile.tenants.includes('vaio-en') &&
+      enFile.countries?.['vaio-en'] === 'us' &&
+      enFile.enabled === true &&
+      sEn.body.pilot === true &&
+      sEn.body.country === 'us' &&
+      sEn.body.location === null &&
+      /hl=en gl=us dom=google\.com loc=없음/.test(sEn.body.signature ?? ''),
+    [tEn.status, tEn.body, enFile, sEn.body.signature],
+  )
+  const tEnUk = await call('PUT', '/api/google-aio/vaio-en/target', { include: true, country: 'uk' })
+  const sEnUk = await status('vaio-en')
+  ok(
+    'B 영어 브랜드 나라 바꾸기 — 영국으로 · 목록은 겹쳐 넣지 않음 · 서명 gl=uk · google.co.uk',
+    tEnUk.status === 200 &&
+      (JSON.parse(readFileSync(SETTINGS_B, 'utf8')) as { tenants: string[] }).tenants.filter((t) => t === 'vaio-en').length === 1 &&
+      /hl=en gl=uk dom=google\.co\.uk/.test(sEnUk.body.signature ?? ''),
+    [tEnUk.body, sEnUk.body.signature],
+  )
+  const tEnOut = await call('PUT', '/api/google-aio/vaio-en/target', { include: false })
+  ok(
+    'B 영어 브랜드 빼기 — 목록에서 뺌(나라 기록은 남김)',
+    tEnOut.status === 200 && !(JSON.parse(readFileSync(SETTINGS_B, 'utf8')) as { tenants: string[] }).tenants.includes('vaio-en'),
+    tEnOut.body,
   )
   const sN = await status('vaio-n')
   ok('B 위치 — 전국형은 위치 없이(gl=kr만)', sN.body.location === null && /loc=없음/.test(sN.body.signature ?? ''), sN.body.signature)

@@ -16,7 +16,7 @@ import type { BlogListResult, BlogSource, CommitItem, CommitResult, IgnoredList,
 import type { ExternalPostView, ExternalRemovedReason } from './externalPosts'
 // 구글 AI 개요 규칙 모듈도 타입으로만 불러온다 — 같은 까닭(보고서 · 개요 화면의 닫힘에 시범 모듈이 들지 않게, scripts/verify-google-aio.ts 정적 검사).
 // 화면(src/pages/GoogleAio.tsx)이 쓰는 함수는 화면이 규칙 모듈에서 직접 불러온다.
-import type { AioItem, AioRun, AioRunSummary, AioSourceMark, AioView } from './googleAio'
+import type { AioCountry, AioItem, AioRun, AioRunSummary, AioSourceMark, AioView } from './googleAio'
 import type { AnswerEvidence } from './answerEvidence'
 import { validScene, type PhotoScene } from './photoScenes'
 import { isMapImageId, normalizeMapPoints, parseMapAppSrc, type MapPoint } from './mapImage'
@@ -1057,6 +1057,9 @@ export interface GoogleAioStatus {
   eligibleMessage?: string | null
   targets?: number
   location: string | null
+  /** 검색 나라(잴 수 있을 때) · 고를 수 있는 나라(영어 질문 브랜드의 구글만). 옛 서버는 칸이 없다. */
+  country?: AioCountry | null
+  countries?: AioCountry[]
   signature: string | null
   /** 이 PC에 SerpAPI 키가 있는가 · 연결 주소 설정이 틀렸으면 그 까닭. */
   configured: boolean
@@ -1108,6 +1111,8 @@ export interface GoogleAioPlan {
   maxJudgeCalls: number
   judge: GoogleAioJudge
   location: string | null
+  /** 검색 나라 — 옛 서버는 칸이 없다(한국). */
+  country?: AioCountry
   signature: string
   bankLabel: string | null
   quota: GoogleAioQuota | null
@@ -1215,8 +1220,12 @@ export async function rejudgeGoogleAio(tenantId: string, runId: string, scope: '
 }
 
 /** 측정 대상에 넣기 · 빼기(검색 0) — 이 PC 설정 파일의 목록만 고친다. */
-export async function saveAioTarget(tenantId: string, include: boolean, api: string = 'google-aio'): Promise<{ target: boolean; targets: number }> {
-  const { status, body } = await googleAioRequest<{ target: boolean; targets: number }>(aioPath(tenantId, '/target', api), jsonInit('PUT', { include }), '측정 대상을 저장하지 못했습니다')
+export async function saveAioTarget(tenantId: string, include: boolean, api: string = 'google-aio', country?: AioCountry): Promise<{ target: boolean; targets: number }> {
+  const { status, body } = await googleAioRequest<{ target: boolean; targets: number }>(
+    aioPath(tenantId, '/target', api),
+    jsonInit('PUT', country ? { include, country } : { include }),
+    '측정 대상을 저장하지 못했습니다',
+  )
   if (status === 404 || typeof body?.target !== 'boolean') throw new GoogleAioRequestError(body?.error || `측정 대상을 저장하지 못했습니다 (HTTP ${status})`, status)
   return body
 }

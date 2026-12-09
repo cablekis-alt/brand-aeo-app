@@ -9,6 +9,9 @@
  * location_requested와 location_used가 같게 받아들여진 것을 확인한 값이다(G1). 전국형 · B2B는 위치 없이 gl=kr만. 이 PC 설정 파일의
  * locations가 브랜드별로 덮어쓴다(파일로만). 표에 없는 지역형은 짐작하지 않고 재지 않는다. 조건은 서명(aioConditionSignature)으로 회차에
  * 적고, 바뀌면 「같은 조건」 비교(src/lib/comparability.ts compareConditions)가 「수집 모델 바뀜」으로 끊는다.
+ * 영어 질문 브랜드(2026-12-09)는 영어권 구글(AIO_COUNTRIES — 기본 영국, 이 PC 설정 countries로 브랜드마다)에서 나라 단위로 잰다(도시 위치 없음).
+ * 한국 구글 서명은 전과 같은 글자다(지난 회차와 「같은 조건」이 이어진다). 네이버 AI 브리핑은 영어 브랜드를 재지 않는다.
+ * SerpAPI는 구글이 엔터티 칩으로 보인 이름을 본문에서 지운다(「, Estonia: …」) — 되살릴 수 없어 빈자리 수만 센다(strippedSlotsOf — 언급 수는 최소값).
  *
  * ── 응답 읽기 — 질문마다 네 상태 ───────────────────────────────────────────────
  *   있음(shown)          ai_overview에 글자나 출처가 바로 옴(inline), 또는 page_token만 와서 후속 요청(engine=google_ai_overview)으로 받음(deferred).
@@ -155,6 +158,20 @@ export function forSurface(text: string, sf: AioSurface): string {
 /** 고정 검색 조건(D4 · D7). 키는 공용 연결(server/serpApi.ts)이 붙인다 — 여기에 넣지 않는다. */
 export const AIO_SEARCH_PARAMS = { engine: 'google', google_domain: 'google.co.kr', gl: 'kr', hl: 'ko', device: 'desktop', no_cache: 'true' } as const
 export const AIO_FOLLOW_UP_ENGINE = 'google_ai_overview'
+/**
+ * 검색 나라 — 한국 구글이 기본, 영어 질문 브랜드는 영어권 구글(기본 영국). 영국 값은 2026-12-08 Visit Tallinn 시험(SerpAPI 원문)으로 받아들여진
+ * 것을 확인한 조합이다(gl=uk). 키를 바꾸면 회차 파일의 conditions.country가 못 읽힌다 — 더하기만 한다.
+ */
+export const AIO_COUNTRIES = {
+  kr: { google_domain: 'google.co.kr', gl: 'kr', hl: 'ko', label: '한국' },
+  uk: { google_domain: 'google.co.uk', gl: 'uk', hl: 'en', label: '영국' },
+  us: { google_domain: 'google.com', gl: 'us', hl: 'en', label: '미국' },
+} as const
+export type AioCountry = keyof typeof AIO_COUNTRIES
+/** 영어 질문 브랜드가 고를 수 있는 나라(화면 순서) · 기본. */
+export const AIO_EN_COUNTRIES: readonly AioCountry[] = ['uk', 'us']
+export const AIO_EN_DEFAULT_COUNTRY: AioCountry = 'uk'
+export const isAioCountry = (v: unknown): v is AioCountry => typeof v === 'string' && Object.hasOwn(AIO_COUNTRIES, v)
 /** 지역(tenant.region) → SerpAPI 위치. 「전북 군산」은 2026-11-10 시험의 location_used로 확인한 값(Locations API로 고른 값이 아니다). */
 export const AIO_LOCATIONS: Readonly<Record<string, string>> = { '전북 군산': 'Gunsan-si,Jeollabuk-do,South Korea' }
 /** 공용 연결이 받는 매개변수 값 길이 상한 — server/serpApi.ts checkRequest와 같은 수(시험이 둘이 같은지 본다). */
@@ -270,6 +287,8 @@ export interface AioItem {
   references?: AioReference[]
   /** 본문 안 snippet_links의 주소(http(s)). */
   links?: string[]
+  /** SerpAPI가 이름을 지운 자리 수(strippedSlotsOf) — 0이면 칸이 없다. 이 답의 언급 판정은 최소값이다. */
+  strippedSlots?: number
   rawBlock?: unknown
   rawBlockOmitted?: true
   /** 없음 · 못 읽음 · 오류일 때 응답 최상위 키 이름만(구글 · SerpAPI가 키 이름을 바꿔 조용히 「없음」이 되는 것을 바로 보려고). */
@@ -321,6 +340,8 @@ export interface AioConditions {
   questionBankVersion: string
   repeatsPerQuestion: number
   location: string | null
+  /** 검색 나라 — 한국이면 칸이 없다(전 회차 파일과 같은 모양). */
+  country?: AioCountry
 }
 
 export interface AioQuestionSet {
@@ -372,14 +393,17 @@ export interface AioSettings {
   enabled: boolean
   tenants: string[]
   locations: Record<string, string>
+  /** 영어 질문 브랜드의 검색 나라(화면 · 파일) — 없으면 AIO_EN_DEFAULT_COUNTRY. */
+  countries: Record<string, AioCountry>
 }
 
 // ── 검색 조건 ─────────────────────────────────────────────────────────────────
 
 /** 첫 검색 매개변수 — 검색어는 질문 원문 그대로(앞뒤 공백만 뗀다 — 질문 지문과 같은 글자). 위치가 없으면 location 칸이 없다(gl=kr만). */
-export function aioSearchParams(query: string, location: string | null): Record<string, string> {
+export function aioSearchParams(query: string, location: string | null, country: AioCountry = 'kr'): Record<string, string> {
   const { engine, ...fixed } = AIO_SEARCH_PARAMS
-  return { engine, q: query.trim(), ...fixed, ...(location ? { location } : {}) }
+  const { google_domain, gl, hl } = AIO_COUNTRIES[country]
+  return { engine, q: query.trim(), ...fixed, google_domain, gl, hl, ...(location ? { location } : {}) }
 }
 
 /**
@@ -402,12 +426,12 @@ export function aibSearchParams(query: string): Record<string, string> {
 }
 
 /** 검색 면의 첫 검색 매개변수와 그 검색어(문항 query 칸에 적는 글자). */
-export function surfaceSearch(sf: AioSurface, query: string, location: string | null): { params: Record<string, string>; query: string } {
+export function surfaceSearch(sf: AioSurface, query: string, location: string | null, country: AioCountry = 'kr'): { params: Record<string, string>; query: string } {
   if (sf.id === 'naver') {
     const params = aibSearchParams(query)
     return { params, query: params.query }
   }
-  const params = aioSearchParams(query, location)
+  const params = aioSearchParams(query, location, country)
   return { params, query: params.q }
 }
 
@@ -440,15 +464,23 @@ export function aioLocationFor(
 }
 
 /** 조건 서명 — 회차 conditions.modelsUsed.aio. 위치 · 기기 · 캐시가 바뀌면 「같은 조건」 비교가 끊긴다. 검색어는 들지 않는다. */
-export function aioConditionSignature(location: string | null): string {
-  return surfaceSignature(location, GOOGLE_SURFACE)
+export function aioConditionSignature(location: string | null, country: AioCountry = 'kr'): string {
+  return surfaceSignature(location, GOOGLE_SURFACE, country)
 }
 
 /** 면의 조건 서명 — 구글은 위치 · 기기 · 캐시, 네이버는 엔진 · 캐시(위치 없음). */
-export function surfaceSignature(location: string | null, sf: AioSurface): string {
+export function surfaceSignature(location: string | null, sf: AioSurface, country: AioCountry = 'kr'): string {
   if (sf.id === 'naver') return `naver-aib serpapi engine=${AIB_SEARCH_PARAMS.engine} cache=${AIB_SEARCH_PARAMS.no_cache === 'true' ? 'off' : 'on'}`
   const p = AIO_SEARCH_PARAMS
-  return `google-aio serpapi hl=${p.hl} gl=${p.gl} dom=${p.google_domain} loc=${location ?? '없음'} dev=${p.device} cache=${p.no_cache === 'true' ? 'off' : 'on'}`
+  const c = AIO_COUNTRIES[country]
+  return `google-aio serpapi hl=${c.hl} gl=${c.gl} dom=${c.google_domain} loc=${location ?? '없음'} dev=${p.device} cache=${p.no_cache === 'true' ? 'off' : 'on'}`
+}
+
+/** 이 브랜드의 검색 나라 — 영어 질문 브랜드만 영어권(설정 countries, 없으면 영국), 나머지는 한국. */
+export function aioCountryFor(brand: { tenantId: string; questionLanguage?: string | null }, countries: Readonly<Record<string, AioCountry>> = {}): AioCountry {
+  if (brand.questionLanguage !== 'en') return 'kr'
+  const own = Object.hasOwn(countries, brand.tenantId) ? countries[brand.tenantId] : undefined
+  return own && AIO_EN_COUNTRIES.includes(own) ? own : AIO_EN_DEFAULT_COUNTRY
 }
 
 // ── 질문 · 지문 · 시작 조건 ─────────────────────────────────────────────────────
@@ -508,18 +540,21 @@ export function aioConditions(input: {
   judgeEngine: string | null
   judgeModel: string | null
   surface?: AioSurface
+  country?: AioCountry
 }): AioConditions {
   const day = kstDate(input.startedAt)
   const sf = input.surface ?? GOOGLE_SURFACE
+  const country: AioCountry = sf.id === 'naver' ? 'kr' : (input.country ?? 'kr')
   return {
     weekOf: (day ? isoWeekOf(day) : null) ?? '',
     enginesUsed: [sf.feature],
-    modelsUsed: { [sf.feature]: surfaceSignature(input.location, sf) },
+    modelsUsed: { [sf.feature]: surfaceSignature(input.location, sf, country) },
     judgeEngine: input.judgeEngine,
     judgeModel: input.judgeModel,
     questionBankVersion: aioBankLabel(input.bankVersion, input.questionSet.ids.length, input.questionSet.hash),
     repeatsPerQuestion: 1,
     location: input.location,
+    ...(country !== 'kr' ? { country } : {}),
   }
 }
 
@@ -786,6 +821,39 @@ export function clipAioText(text: string): { text: string; truncated: boolean } 
   return text.length > AIO_TEXT_MAX ? { text: text.slice(0, AIO_TEXT_MAX), truncated: true } : { text, truncated: false }
 }
 
+// 이름 빠진 자리 — SerpAPI가 엔터티 칩 이름을 지우고 남긴 흔적. 2026-12-08 영국 시험 96답(65답에 빈자리)과 12-09 한국어 회차 7개(빈자리 없음)로 고른 모양.
+/**
+ * 줄 앞에 이름 없이 구두점 · 「&」 · 나라 괄호가 온다(「- , Estonia: …」 「- (Germany): …」 「- & Stockholm: …」). 목록 표시 · 번호는 건너뛴다.
+ * 괄호는 로마자 대문자 · 쉼표 · 닫는 괄호가 따를 때만 — 「(주)에이아이오투오」 같은 한국어 이름 앞 괄호는 빈자리가 아니다.
+ */
+const SLOT_LEAD = /^\s*(?:[-*]\s*)?(?:\d+\.\s*)?(?:[,:;·)&]|\(\s*(?:[A-Z]|,|\)))/
+/** 줄 안의 빈자리 — 「like , and」 「in and Copenhagen」 「( , )」 「, ,」 「such as and」 「Riga, and .」 「(Belgium) or (Scotland)」. */
+const SLOT_INLINE = /,\s*,|\(\s*[,)]|,\s*\)|\blike\s+(?=(?:or|and)\b|,)|\bsuch as\s+(?=(?:or|and)\b|,)|\b(?:in|from|to|of|between|including|visit)\s+(?:and|or)\s|\b(?:and|or)\s*[),.;:](?=\s|$)|\b(?:and|or)\s+\(\s*[A-Z]/g
+/**
+ * 표 줄(flattenTextBlocks가 칸을 「 | 」로 잇는다) — 머리 줄보다 칸이 모자란 줄은 첫 칸(대개 이름)이 지워진 것이다. 한글 표는 보지 않는다 — 한국어
+ * 답은 이름이 지워지지 않고, 비어 있는 끝 칸(「비고」)도 칸이 모자라 보인다(12-09 군산 · 숙소 표).
+ */
+const cellsOf = (line: string) => line.split(' | ').length
+
+/** 본문의 이름 빠진 자리 수(줄 앞 하나 + 줄 안 여럿 + 표의 모자란 칸). 짐작으로 채우지 않는다 — 이 수가 있으면 그 답의 언급 판정은 최소값이다. */
+export function strippedSlotsOf(text: string): number {
+  let n = 0
+  let header = 0
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    if (line.includes(' | ')) {
+      if (/[가-힣]/.test(line)) continue
+      if (header === 0) header = cellsOf(line)
+      else n += Math.max(0, header - cellsOf(line))
+      continue
+    }
+    header = 0
+    if (SLOT_LEAD.test(line)) n += 1
+    n += line.match(SLOT_INLINE)?.length ?? 0
+  }
+  return n
+}
+
 /** 읽은 결과 → 회차 파일 문항 한 줄(판정 칸은 판정 뒤에 더한다). */
 export function aioItemOf(q: { questionId: string; query: string }, read: AioReadResult, meta: { fetchedAt: string; searches: number; error?: string | null }): AioItem {
   const base: AioItem = {
@@ -800,6 +868,7 @@ export function aioItemOf(q: { questionId: string; query: string }, read: AioRea
   switch (read.status) {
     case 'shown': {
       const { text, truncated } = clipAioText(read.overview.text)
+      const slots = strippedSlotsOf(read.overview.text)
       return {
         ...base,
         kind: read.kind,
@@ -807,6 +876,7 @@ export function aioItemOf(q: { questionId: string; query: string }, read: AioRea
         ...(truncated ? { truncated: true } : {}),
         references: read.overview.references,
         links: read.overview.links,
+        ...(slots > 0 ? { strippedSlots: slots } : {}),
         ...(read.overview.rawBlockOmitted ? { rawBlockOmitted: true as const } : { rawBlock: read.overview.rawBlock }),
       }
     }
@@ -881,7 +951,7 @@ export function parseAioSettings(raw: unknown): Parsed<{ settings: AioSettings }
 
 /** 면의 이 PC 설정 읽기 — 형식 · 기본 시범 브랜드만 면마다 다르다. */
 export function parseSurfaceSettings(raw: unknown, sf: AioSurface): Parsed<{ settings: AioSettings }> | ParseError {
-  const base: AioSettings = { format: sf.settingsFormat, enabled: false, tenants: [...sf.defaultTenants], locations: {} }
+  const base: AioSettings = { format: sf.settingsFormat, enabled: false, tenants: [...sf.defaultTenants], locations: {}, countries: {} }
   if (raw === undefined) return { ok: true, settings: base }
   if (!isObj(raw)) return { ok: false, error: '설정 파일이 객체가 아닙니다' }
   if (raw.format !== undefined && raw.format !== sf.settingsFormat) return { ok: false, error: '설정 파일 형식이 다릅니다' }
@@ -899,7 +969,15 @@ export function parseSurfaceSettings(raw: unknown, sf: AioSurface): Parsed<{ set
       locations[k] = v
     }
   }
-  return { ok: true, settings: { format: sf.settingsFormat, enabled: raw.enabled === true, tenants, locations } }
+  const countries: Record<string, AioCountry> = {}
+  if (raw.countries !== undefined) {
+    if (!isObj(raw.countries)) return { ok: false, error: 'countries는 객체여야 합니다' }
+    for (const [k, v] of Object.entries(raw.countries)) {
+      if (!TENANT_ID.test(k) || !isAioCountry(v)) return { ok: false, error: `countries.${clip(k, 64)} 값이 올바르지 않습니다` }
+      countries[k] = v
+    }
+  }
+  return { ok: true, settings: { format: sf.settingsFormat, enabled: raw.enabled === true, tenants, locations, countries } }
 }
 
 const isTime = (v: unknown): v is string => isStr(v) && !Number.isNaN(Date.parse(v))
@@ -919,6 +997,7 @@ function itemProblem(i: unknown): string | null {
   if (i.kind !== undefined && i.kind !== 'inline' && i.kind !== 'deferred') return `${at}의 개요 종류가 올바르지 않습니다`
   if (![i.reason, i.error, i.searchId, i.judgedAt, i.rejudgedAt].every(optStr)) return `${at}의 글자 칸이 올바르지 않습니다`
   if (i.truncated !== undefined && typeof i.truncated !== 'boolean') return `${at}의 잘림 표시가 올바르지 않습니다`
+  if (i.strippedSlots !== undefined && !(isNum(i.strippedSlots) && i.strippedSlots >= 0)) return `${at}의 이름 빠진 자리 수가 올바르지 않습니다`
   if (![i.topKeys, i.mentionSentences].every((v) => v === undefined || (Array.isArray(v) && v.every(isStr)))) return `${at}의 목록 칸이 올바르지 않습니다`
   if (i.mentioned !== undefined && i.mentioned !== null && typeof i.mentioned !== 'boolean') return `${at}의 판정이 올바르지 않습니다`
   if (!optStr(i.judgeEngine) || !optStr(i.judgeModel)) return `${at}의 판정 엔진 칸이 올바르지 않습니다`
@@ -956,7 +1035,8 @@ export function parseAioRun(raw: unknown): Parsed<{ run: AioRun }> | ParseError 
     !isNum(c.repeatsPerQuestion) ||
     !optStr(c.judgeEngine) ||
     !optStr(c.judgeModel) ||
-    !optStr(c.location)
+    !optStr(c.location) ||
+    (c.country !== undefined && !isAioCountry(c.country))
   ) {
     return bad('조건 칸이 올바르지 않습니다')
   }
@@ -1253,7 +1333,12 @@ export interface AioRunSummary {
   competitors: { name: string; count: number }[] | null
   /** 경쟁사 비교 표 — 등록된 경쟁사 모두(0건 포함)의 언급된 개요 수 · 비율(분모는 판정된 개요, 우리 언급률과 같은 분모). 많은 순. 경쟁사 목록이 없거나 판정된 개요가 없으면 null. */
   rivals: (AioRatio & { name: string })[] | null
+  /** 이름 빠진 자리가 있는 판정된 개요 수 · 자리 수 합 — 0이 아니면 언급 · 경쟁사 수는 최소값이다(짐작으로 채우지 않는다). */
+  stripped: { answers: number; slots: number }
 }
+
+/** 이 답의 이름 빠진 자리 수 — 적어 둔 값, 없으면(12-09 전 회차) 남은 본문으로 센다. */
+export const strippedOfItem = (i: AioItem): number => i.strippedSlots ?? (typeof i.text === 'string' ? strippedSlotsOf(i.text) : 0)
 
 /** 회차 하나의 셈. 출처 지표는 출처 목록을 받은 있음만, 언급은 판정된 있음만 분모로 쓴다. */
 export function summarizeAioRun(run: AioRun, ctx: AioReadContext): AioRunSummary {
@@ -1301,6 +1386,7 @@ export function summarizeAioRun(run: AioRun, ctx: AioReadContext): AioRunSummary
           .map((name) => ({ name, ...ratio(judged.filter((i) => (i.competitorMentions ?? []).some((c) => fold(c.name) === fold(name) && c.count > 0)).length, judged.length) }))
           .sort((a, b) => b.k - a.k)
   const competitors = rivals === null ? null : rivals.filter((r) => r.k > 0).map((r) => ({ name: r.name, count: r.k }))
+  const slotsOf = judged.map(strippedOfItem)
 
   return {
     runId: run.runId,
@@ -1326,6 +1412,7 @@ export function summarizeAioRun(run: AioRun, ctx: AioReadContext): AioRunSummary
     postSource,
     competitors,
     rivals,
+    stripped: { answers: slotsOf.filter((n) => n > 0).length, slots: slotsOf.reduce((a, n) => a + n, 0) },
   }
 }
 

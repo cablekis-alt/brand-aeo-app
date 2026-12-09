@@ -7,8 +7,10 @@ import {
   GOOGLE_SURFACE,
   addJudgeTokens,
   aioBankLabel,
+  AIO_EN_COUNTRIES,
   aioConditionSignature,
   aioConditions,
+  aioCountryFor,
   aioCoverage,
   aioDayText,
   aioEnoughMeasured,
@@ -40,6 +42,7 @@ import {
   surfaceMaxSearches,
   surfaceSearch,
   surfaceSignature,
+  type AioCountry,
   type AioFailedReason,
   type AioItem,
   type AioJudgeTokens,
@@ -179,7 +182,7 @@ const PILOT_OFF = '이 PC는 구글 AI 개요 측정 담당이 아니에요 — 
 const say = (text: string, sf: AioSurface) => forSurface(text, sf);
 const surfaceById = (id: AioSurfaceId): AioSurface => AIO_SURFACES[id];
 const NOT_PILOT = '이 브랜드는 아직 측정 대상이 아니에요 — 「측정 대상에 넣기」를 눌러 주세요.';
-const EN_BRAND = '영어 질문 브랜드는 잴 수 없어요 — 한국어 검색 기준이에요.';
+const EN_BRAND = '영어 질문 브랜드는 잴 수 없어요 — 네이버는 한국어 검색이에요.';
 const TARGET_MAX = 20;
 const MEASURING = '브랜드 측정이 도는 중이라 시작하지 않았어요 — 측정이 끝난 뒤 다시 눌러 주세요(판정 엔진을 함께 써요).';
 const MEASURE_FIRST = '이 브랜드의 질문지가 이 PC에 없어요 — 측정을 한 번 한 뒤 재세요.';
@@ -290,9 +293,14 @@ export async function saveGoogleAioSettings(body: unknown, sf: AioSurface = GOOG
  * (영어 질문 · 검색 위치) 보고, 이 브랜드의 회차 · 다시 판정이 도는 중이면 넣지도 빼지도 않는다(409).
  */
 export async function saveAioTarget(tenant: TenantConfig, body: unknown, sf: AioSurface = GOOGLE_SURFACE): Promise<{ target: boolean; targets: number }> {
-  const input = bodyOf(body, ['include']);
+  const input = bodyOf(body, ['include', 'country']);
   if (typeof input.include !== 'boolean') throw new GoogleAioError('include는 true · false여야 해요.', 400);
   const include = input.include;
+  // 검색 나라는 영어 질문 브랜드의 구글만 고른다(한국어 브랜드 · 네이버는 한국 고정).
+  const country = input.country;
+  if (country !== undefined && !(sf.id === 'google' && tenant.questionLanguage === 'en' && AIO_EN_COUNTRIES.includes(country as AioCountry))) {
+    throw new GoogleAioError('검색 나라는 영어 질문 브랜드의 구글 AI 개요에서 영국 · 미국만 고를 수 있어요.', 400);
+  }
   const id = tenant.tenantId;
   if ((active && isOf(active, sf, id)) || (starting && starting.surface === sf.id && starting.tenantId === id) || (rejudging && isOf(rejudging, sf, id))) {
     throw new GoogleAioError(say(BUSY, sf), 409, 'busy');
@@ -306,8 +314,16 @@ export async function saveAioTarget(tenant: TenantConfig, body: unknown, sf: Aio
       if (settings.tenants.length >= TARGET_MAX) throw new GoogleAioError(`측정 대상은 ${TARGET_MAX}곳까지예요 — 다른 브랜드를 먼저 빼 주세요.`, 400);
     }
     const tenants = include ? (has ? settings.tenants : [...settings.tenants, id]) : settings.tenants.filter((t) => t !== id);
-    if (tenants !== settings.tenants) {
-      await writeJsonAtomic(settingsFileOf(sf), { ...(isRecord(raw) ? raw : {}), format: sf.settingsFormat, enabled: settings.enabled, tenants });
+    const countryChanged = country !== undefined && settings.countries[id] !== country;
+    if (tenants !== settings.tenants || countryChanged) {
+      const countries = countryChanged ? { ...settings.countries, [id]: country as AioCountry } : settings.countries;
+      await writeJsonAtomic(settingsFileOf(sf), {
+        ...(isRecord(raw) ? raw : {}),
+        format: sf.settingsFormat,
+        enabled: settings.enabled,
+        tenants,
+        ...(Object.keys(countries).length > 0 ? { countries } : {}),
+      });
     }
     return { target: include, targets: tenants.length };
   });
@@ -315,15 +331,23 @@ export async function saveAioTarget(tenant: TenantConfig, body: unknown, sf: Aio
 
 // ── 측정 대상 · 질문 · 판정 엔진 ──────────────────────────────────────────────
 
-type Pilot = { ok: true; location: string | null; signature: string } | { ok: false; message: string };
+type Pilot = { ok: true; location: string | null; country: AioCountry; signature: string } | { ok: false; message: string };
 
-/** 잴 수 있는 브랜드인가 — 한국어 질문 · 검색 위치가 정해진 지역(측정 대상 목록과 따로 — 넣기 단추가 이것을 본다). */
+/**
+ * 잴 수 있는 브랜드인가(측정 대상 목록과 따로 — 넣기 단추가 이것을 본다). 한국어 질문은 검색 위치가 정해진 지역만, 영어 질문은 구글에서만 영어권
+ * 나라 단위로(도시 위치는 이 PC 설정 locations에 적었을 때만 — 지역 꼬리표 「(영어 질문)」은 위치 표에 없다).
+ */
 function eligibleOf(tenant: TenantConfig, settings: AioSettings, sf: AioSurface): Pilot {
-  if (tenant.questionLanguage === 'en') return { ok: false, message: EN_BRAND };
-  if (!sf.usesLocation) return { ok: true, location: null, signature: surfaceSignature(null, sf) };
+  if (tenant.questionLanguage === 'en') {
+    if (sf.id !== 'google') return { ok: false, message: EN_BRAND };
+    const country = aioCountryFor(tenant, settings.countries);
+    const own = Object.hasOwn(settings.locations, tenant.tenantId) ? settings.locations[tenant.tenantId] : null;
+    return { ok: true, location: own, country, signature: aioConditionSignature(own, country) };
+  }
+  if (!sf.usesLocation) return { ok: true, location: null, country: 'kr', signature: surfaceSignature(null, sf) };
   const loc = aioLocationFor({ tenantId: tenant.tenantId, region: tenant.region, marketScope: tenant.marketScope }, settings.locations);
   if (!loc.ok) return { ok: false, message: `지역 「${loc.region}」의 구글 검색 위치가 정해져 있지 않아 잴 수 없어요.` };
-  return { ok: true, location: loc.location, signature: aioConditionSignature(loc.location) };
+  return { ok: true, location: loc.location, country: 'kr', signature: aioConditionSignature(loc.location) };
 }
 
 /** 측정 대상인가 — 이 PC 설정의 측정 대상 목록에 있고 잴 수 있는 브랜드. */
@@ -648,6 +672,8 @@ export function newAioRun(input: {
   tenantId: string;
   startedAt: Date;
   location: string | null;
+  /** 검색 나라 — 없으면 한국. */
+  country?: AioCountry;
   bankVersion: string;
   cohortBank: { key: string; version: string } | null;
   questions: readonly { questionId: string; text: string }[];
@@ -669,7 +695,16 @@ export function newAioRun(input: {
     state: 'running',
     stopReason: null,
     stopMessage: null,
-    conditions: aioConditions({ startedAt, location: input.location, bankVersion: input.bankVersion, questionSet, judgeEngine: input.judgeEngine, judgeModel: null, surface: sf }),
+    conditions: aioConditions({
+      startedAt,
+      location: input.location,
+      country: input.country,
+      bankVersion: input.bankVersion,
+      questionSet,
+      judgeEngine: input.judgeEngine,
+      judgeModel: null,
+      surface: sf,
+    }),
     bankVersion: input.bankVersion,
     cohortBank: input.cohortBank,
     questionSet,
@@ -750,7 +785,7 @@ async function searchQuestion(
   save: (run: AioRun) => Promise<void>,
 ): Promise<QuestionStep> {
   const sf = surfaceOfRun(run);
-  const { params, query } = surfaceSearch(sf, q.text, run.conditions.location);
+  const { params, query } = surfaceSearch(sf, q.text, run.conditions.location, run.conditions.country ?? 'kr');
   const ref = { questionId: q.questionId, query };
   const now = () => new Date().toISOString();
   if (!aioParamsFit(params)) return { item: aioItemOf(ref, { status: 'failed', reason: 'bad-query', topKeys: [], searchId: null }, { fetchedAt: now(), searches: 0 }), text: null, stop: null, streak: undefined };
@@ -1115,6 +1150,9 @@ export interface GoogleAioStatusView {
   eligibleMessage: string | null;
   targets: number;
   location: string | null;
+  /** 이 브랜드의 검색 나라(잴 수 있을 때) · 고를 수 있는 나라(영어 질문 브랜드의 구글만 — 아니면 빈 목록). */
+  country: AioCountry | null;
+  countries: AioCountry[];
   signature: string | null;
   /** 이 PC에 SerpAPI 키가 있는가 · 연결 주소 설정이 틀렸으면 그 까닭. */
   configured: boolean;
@@ -1181,6 +1219,8 @@ export async function googleAioStatus(tenant: TenantConfig, opts: { view?: boole
     eligibleMessage: eligibility && !eligibility.ok ? eligibility.message : null,
     targets: settings?.tenants.length ?? 0,
     location: pilot.ok ? pilot.location : null,
+    country: eligibility?.ok ? eligibility.country : null,
+    countries: tenant.questionLanguage === 'en' && sf.id === 'google' ? [...AIO_EN_COUNTRIES] : [],
     signature: pilot.ok ? pilot.signature : null,
     configured: off?.kind !== 'no-key',
     configError: off?.kind === 'config' ? off.message : null,
@@ -1298,6 +1338,8 @@ export interface GoogleAioPlanView {
   maxJudgeCalls: number;
   judge: GoogleAioJudgeState;
   location: string | null;
+  /** 검색 나라(영어 질문 브랜드는 영어권 구글). */
+  country: AioCountry;
   signature: string;
   bankLabel: string | null;
   quota: GoogleAioQuota | null;
@@ -1411,6 +1453,7 @@ export async function planGoogleAio(tenant: TenantConfig, body: unknown, sf: Aio
     maxJudgeCalls: n,
     judge,
     location: pilot.location,
+    country: pilot.country,
     signature: pilot.signature,
     bankLabel: picked.ok ? aioBankLabel(picked.pick.bankVersion, picked.pick.questions.length, picked.pick.set.hash) : null,
     quota,
@@ -1547,7 +1590,7 @@ async function prepareRun(tenant: TenantConfig, stored: StoredPlan, sf: AioSurfa
     }
     let startedAt = new Date();
     while (fresh.runs.some((r) => r.runId === aioRunId(startedAt))) startedAt = new Date(startedAt.getTime() + 1);
-    const run = newAioRun({ tenantId: tenant.tenantId, startedAt, location: pilot.location, bankVersion: pick.bankVersion, cohortBank: pick.cohortBank, questions: pick.questions, cycle: quota.cycle, judgeEngine, surface: sf });
+    const run = newAioRun({ tenantId: tenant.tenantId, startedAt, location: pilot.location, country: pilot.country, bankVersion: pick.bankVersion, cohortBank: pick.cohortBank, questions: pick.questions, cycle: quota.cycle, judgeEngine, surface: sf });
     await writeJsonAtomic(runFile(run.tenantId, run.runId, sf), run);
     return { run, questions: pick.questions, judge, judgeEngine, resumed: false };
   });
