@@ -281,7 +281,7 @@ export async function inferBrandFromName(
 const INTL_SCHEMA = `{"brandName": string, "domain": string, "industry": string, "country": string, "region": string, "address": string}`;
 const INTL_RULES = `- brandName: the official name exactly as the organisation writes it on its own website, in its original script (e.g. "Visit Tallinn"). Never a Korean transliteration.
 - domain: its official website domain only (e.g. "visittallinn.ee"). "" if unsure. Social media or directory pages are not its domain.
-- industry: a short KOREAN noun for its business (e.g. "관광청", "호텔", "치과", "미술관").
+- industry: a short KOREAN noun for WHAT KIND OF ORGANISATION it is — not one of its services, offices or products. A city's or country's official tourism organisation is "관광청" even if it runs a tourist information centre. Other examples: "호텔", "치과", "미술관", "항공사".
 - country: ISO 3166-1 alpha-2 code of the country where it is based (e.g. "EE", "GB").
 - region: KOREAN "country city" (e.g. "에스토니아 탈린", "영국 런던").
 - address: its official street address exactly as written locally (e.g. "Niguliste 2, 10146 Tallinn, Estonia"). "" if unknown.
@@ -338,7 +338,7 @@ async function inferIntlFieldsFromText(text: string, brandName: string): Promise
   const system = 'You read an organisation\'s web page and extract facts for a brand-visibility tool. Return only a JSON object. Never invent values.';
   const user = `Below is text from the website of ${brandName ? `"${brandName}"` : 'an organisation'}.
 Answer in JSON with this schema: {"industry": string, "region": string, "address": string}
-- industry: a short KOREAN noun for its business (e.g. "관광청", "호텔", "치과").
+- industry: a short KOREAN noun for WHAT KIND OF ORGANISATION it is — not one of its services, offices or products. A city's or country's official tourism organisation is "관광청" even if it runs a tourist information centre. Other examples: "호텔", "치과", "미술관", "항공사".
 - region: KOREAN "country city" where it is based (e.g. "에스토니아 탈린", "영국 런던").
 - address: its street address exactly as written on the page. "" if the page has none.
 Return JSON only.
