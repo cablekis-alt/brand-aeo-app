@@ -17,6 +17,7 @@ import {
   ogLocaleFromHtml,
   type MarketSignals,
 } from '../src/lib/brandMarket'
+import { sanitizeAliases } from '../server/brandInference'
 
 const checks: [string, boolean][] = []
 const ok = (label: string, cond: boolean) => checks.push([label, cond])
@@ -66,6 +67,16 @@ for (const [ind, want] of [['관광청', 'global'], ['관광안내소', 'global'
 }
 ok('competitorReachOf — 모르는 값은 city', competitorReachOf('x') === 'city' && competitorReachOf('global') === 'global')
 ok('도시 이름 안내 업종 — 관광청', isPlaceBrandIndustry('관광청') && !isPlaceBrandIndustry('호텔'))
+
+// 별칭 거르기 — 도메인 형태는 받지 않는다(인용을 언급으로 셀 수 있다). 브랜드명이 도메인 형태면 예외.
+{
+  const got = sanitizeAliases('Visit Tallinn', ['visittallinn.ee', 'VisitTallinn.ee', 'Tallinn Tourist Information Centre', 'Dr.Kim', 'liveriga.co.uk'], '관광청', '에스토니아 탈린')
+  ok(`도메인 형태 별칭 뺌 (받음: ${got.join(' | ')})`, !got.some((a) => /\.(ee|uk)$/.test(a)) && got.includes('Tallinn Tourist Information Centre') && got.includes('Dr.Kim'))
+  const dom = sanitizeAliases('Hotels.com', ['hotels.com', 'Hotels', 'HotelsCom'])
+  ok(`브랜드명이 도메인 형태면 예외 (받음: ${dom.join(' | ')})`, dom[0] === 'Hotels.com' && dom.includes('Hotels'))
+  const kr = sanitizeAliases('원진성형외과', ['원진', 'Wonjin', 'k-wonjin.co.kr', '성형외과', '강남'], '성형외과', '서울 서초')
+  ok(`국내 별칭 거르기 그대로 + 도메인 뺌 (받음: ${kr.join(' | ')})`, kr.join('|') === '원진성형외과|원진|Wonjin')
+}
 
 let failed = 0
 for (const [label, pass] of checks) {

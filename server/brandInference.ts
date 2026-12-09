@@ -588,19 +588,22 @@ export async function inferCompetitors(
   return out;
 }
 
-/** 해외 브랜드 경쟁 범위별 요청 문장(영어). */
+/**
+ * 해외 브랜드 경쟁 범위별 요청 문장(영어). 5~7곳을 받는다 — 3~5곳을 달라고 하면 엔진이 4곳만 주는 날이 있어 함께 측정 5칸이 덜 찼다
+ * (Visit Tallinn, 2026-12-09). 넘치는 몫은 화면이 5곳까지만 넣는다.
+ */
 function intlCompetitorAsk(brandName: string, industry: string, region: string, reach: CompetitorReach, domain: string): string {
   const who = `"${brandName}"${domain ? ` (${domain})` : ''}, a ${industry} based in ${region || 'its home city'} (location given in Korean)`;
   if (reach === 'global') {
     return `${who}.
-List 3-5 organisations in OTHER cities or countries that English-speaking customers or travellers actually compare it with when choosing — the same kind of organisation (e.g. a city tourism board is compared with tourism boards of similar cities). Exclude organisations in its own city.`;
+List 5-7 organisations in OTHER cities or countries that English-speaking customers or travellers actually compare it with when choosing — the same kind of organisation (e.g. a city tourism board is compared with tourism boards of similar cities). Exclude organisations in its own city.`;
   }
   if (reach === 'country') {
     return `${who}.
-List 3-5 organisations elsewhere in the same country that compete with it directly — the same kind of organisation.`;
+List 5-7 organisations elsewhere in the same country that compete with it directly — the same kind of organisation.`;
   }
   return `${who}.
-List 3-5 organisations in the same city that compete with it directly — the same kind of organisation.`;
+List 5-7 organisations in the same city that compete with it directly — the same kind of organisation.`;
 }
 
 /**
@@ -651,7 +654,8 @@ JSON array only — no explanation, markdown or code fences.`;
     for (const list of lists) {
       const c = list[i];
       if (!c || c.name.toLowerCase() === self) continue;
-      const key = c.name.toLowerCase().replace(/[\s\-_.]/g, '');
+      // 띄어쓰기 · 점 · 따옴표 모양(Claridge’s / Claridge's)만 다른 이름은 같은 곳이다.
+      const key = c.name.toLowerCase().replace(/[\s\-_.'’‘`]/g, '');
       const prev = byName.get(key);
       if (!prev || (!prev.rawDomain && c.rawDomain)) byName.set(key, prev ? { ...prev, rawDomain: c.rawDomain } : c);
     }
@@ -788,10 +792,16 @@ export function sanitizeAliases(brandName: string, candidates: string[], industr
     [industry, region, ...region.split(/\s+/)].map(squash).filter((s) => s.length > 0),
   );
   const brandSquashed = squash(brandName);
+  // 도메인 형태(visittallinn.ee)는 별칭으로 받지 않는다 — 답변이 링크로 인용만 해도 언급으로 셀 수 있다(언급과 인용은 다른 지표).
+  // 해외판 별칭 찾기가 내놓았다(2026-12-09). 브랜드명 자체가 도메인 형태(Hotels.com)면 그 표기가 곧 언급이라 막지 않는다.
+  // 끝자리는 소문자만 본다 — 「Dr.Kim」 같은 이름 표기를 도메인으로 잘못 거르지 않게.
+  const domainLike = (v: string) => /^[^\s/]+\.[a-z]{2,}(?:\.[a-z]{2})?$/.test(v.trim());
+  const brandIsDomain = domainLike(brandName);
   const out = [brandName.trim()];
   for (const c of candidates) {
     const t = c.trim();
     if (t.length < 2) continue; // 한 글자는 아무 문장에나 걸린다
+    if (!brandIsDomain && domainLike(t)) continue;
     const s = squash(t);
     if (!s || banned.has(s)) continue; // 업종·지역은 우리만 가리키지 않는다
     // 두 글자 한글은 상호명 안에 들어 있을 때만 받는다.
