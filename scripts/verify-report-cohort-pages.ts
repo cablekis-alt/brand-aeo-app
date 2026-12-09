@@ -13,6 +13,7 @@ import {
   coverText,
   defaultCoverTitle,
   groupPageText,
+  reportWeekLabel,
   summaryText,
   type PageInput,
 } from '../src/lib/reportCohortPages'
@@ -296,6 +297,36 @@ eq('이 브랜드 질문지 없으면 null', buildCohortPages({ ...base, banks: 
   eq('직전 — 엔진이 다르면 null', p7.self.prev.common, null)
   eq('직전 — 질문지를 못 읽으면 null', buildCohortPages({ ...base, previous: { self: { ...prevSelf, bank: null } } })!.self.prev.common, null)
   eq('직전 — 없으면 견주기 문장 없음', groupPageText(pages!, 'common').lines.some((l) => l.startsWith('직전')), false)
+}
+
+// 영문판 — 같은 숫자, 영어 문장. 브랜드 이름이 영어면 문장에 한글이 하나도 없어야 한다. 주제 대신 질문 문장(안 불린 질문 · 대신 불린 곳).
+{
+  const enInput: PageInput = {
+    ...base,
+    card: { ...card, brandName: 'Gana Hotel' } as WeeklyScorecard,
+    cohort: [row('self', 'Gana Hotel', 40, 1), row('b', 'Dara Hotel', 30, 2), row('c', 'Maba Hotel', 20, 3)],
+  }
+  const pe = buildCohortPages(enInput)!
+  const hangul = /[가-힣]/
+  const texts = [
+    ...Object.values(coverText(pe, 'en')).flatMap((v) => (Array.isArray(v) ? v.flatMap((x) => Object.values(x)) : [v])),
+    summaryText(pe, 'en').title,
+    ...summaryText(pe, 'en').cards.flatMap((c) => [c.title, ...c.lines]),
+    ...(['common', 'dedicated'] as const).flatMap((k) => [groupPageText(pe, k, 'en').title, ...groupPageText(pe, k, 'en').lines]),
+    defaultCoverTitle(enInput.card, 'en'),
+  ].filter((x): x is string => typeof x === 'string')
+  eq('영문 — 한글 없음', texts.filter((t) => hangul.test(t)), [])
+  eq('영문 — 표지 판정', coverText(pe, 'en').verdict, '#1 of 2 on unbranded questions')
+  eq('영문 — 숫자는 한국어판과 같음', coverText(pe, 'en').kpis.map((k) => k.value), coverText(pe).kpis.map((k) => k.value))
+  eq('영문 — 묶음 쪽 첫 줄', groupPageText(pe, 'dedicated', 'en').lines[0], 'Gana Hotel: 3/4 (75%) · #1 of 2.')
+  eq('영문 — 표지 제목', defaultCoverTitle(enInput.card, 'en'), 'Asked without a brand name, does AI bring up Gana Hotel first?')
+  eq('영문 — 공통 질문 문장 칩', pe.questions.common, [
+    { text: 'Where to stay in Seoul?', hit: true, instead: null, insteadCount: 0 },
+    { text: 'How to get around Seoul?', hit: false, instead: 'Maba Hotel', insteadCount: 2 },
+  ])
+  eq('영문 — 묶음 예시 문장', pe.groups.common!.examples, ['Where to stay in Seoul?', 'How to get around Seoul?'])
+  eq('영문 — 주차', reportWeekLabel('2026-W05', 'en'), '2026 W5')
+  eq('한국어 — 주차', reportWeekLabel('2026-W05'), '2026년 5주차')
 }
 
 console.log(failed ? `실패 ${failed}건 / 통과 ${passed}건` : `모두 통과 (${passed}건)`)

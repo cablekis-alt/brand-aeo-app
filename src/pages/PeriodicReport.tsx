@@ -57,7 +57,7 @@ import { ENGINE_LABEL, measureConditionParts, measureConditionText, weekLabel } 
 import { useScorecards } from '../lib/useScorecards'
 import { useWeekSelection } from '../lib/useWeekSelection'
 import { useWeeklyData } from '../lib/useWeeklyData'
-import { buildCohortPages, type PrevInput } from '../lib/reportCohortPages'
+import { buildCohortPages, reportWeekLabel, type PrevInput, type ReportLang } from '../lib/reportCohortPages'
 import { buildPeriodicReport, PRIORITY_LABEL, scoreBreakdown, STATUS_LABEL, weightTagText, type ScorePartKey } from '../lib/b9-report'
 import { citationDetail, citationsReady, mentionDetail, pct1, reportTileCounts, roundedPoints } from '../lib/reportTiles'
 import type { EeatAnalysis } from '../prompts/b6-eeat'
@@ -153,6 +153,8 @@ export default function PeriodicReport() {
    * 모은다(평균·합계는 측정값을 모으는 것이지 새로 만드는 것이 아니다).
    */
   const [period, setPeriod] = useState<'week' | 'month'>('week')
+  // 보고서 언어 — 영문판은 앞 다섯 쪽만 영어로 찍는다(2026-12-09 결정). 앞 다섯 쪽이 없으면(월간 · 비교 그룹 없음) 한국어뿐이다.
+  const [langChoice, setLangChoice] = useState<ReportLang>('ko')
   const months = useMemo(() => {
     const set = new Set<string>()
     for (const h of history) {
@@ -473,6 +475,8 @@ export default function PeriodicReport() {
         : null,
     [period, card, cohort, cohortLoaded, evidence, tenants],
   )
+  const reportLang: ReportLang = cohortPages ? langChoice : 'ko'
+  const en = reportLang === 'en'
   const checks = useMemo(
     () => (card && cohort && cohortLoaded ? trustChecks(card, history, cohortLoaded.members, cohort, self?.general ?? null) : null),
     [card, cohort, cohortLoaded, history, self],
@@ -691,11 +695,17 @@ export default function PeriodicReport() {
    * 인쇄할 때만 문서 제목을 「스테이머뭄_정기진단_2026-W43」으로 — PDF로 저장할 때 기본 파일 이름이 된다(매번 손으로 바꾸지 않게).
    * 버튼과 Ctrl+P 둘 다 오도록 beforeprint · afterprint에 건다. 창 제목은 평소 그대로 둔다.
    */
-  const reportLabel = card ? (period === 'month' ? monthLabel(activeMonth) : weekLabel(card.weekOf)) : ''
+  const reportLabel = card ? (period === 'month' ? monthLabel(activeMonth) : reportWeekLabel(card.weekOf, reportLang)) : ''
   // 같은 홈페이지로 범위만 다르게 등록한 브랜드(군산각 지역형 · 전국형)는 이름이 같다 — 머리말 · 파일 이름에 범위 꼬리표(U7).
   const brandTag = tenant ? variantTag(tenant, tenants) : null
   const reportBrand = card ? `${card.brandName}${brandTag ? ` · ${brandTag}` : ''}` : ''
-  const printTitle = card ? `${fileSafe(card.brandName)}${brandTag ? `_${fileSafe(brandTag)}` : ''}_정기진단_${period === 'month' ? activeMonth : card.weekOf}` : ''
+  // 영문판 — 머리말 · 파일 이름도 영어로(범위 꼬리표는 한국어 기록이라 뺀다).
+  const printTitle = card
+    ? en
+      ? `${fileSafe(card.brandName)}_AI-Visibility-Report_${card.weekOf}_EN`
+      : `${fileSafe(card.brandName)}${brandTag ? `_${fileSafe(brandTag)}` : ''}_정기진단_${period === 'month' ? activeMonth : card.weekOf}`
+    : ''
+  const pageHeader = en ? `${card?.brandName ?? ''} · ${reportLabel} AI Visibility Report` : `${reportBrand} · ${reportLabel} 정기진단 보고서`
   useEffect(() => {
     if (!printTitle) return
     let saved: string | null = null
@@ -732,6 +742,22 @@ export default function PeriodicReport() {
         </div>
         {card && report && (
           <div className="page-actions no-print">
+            {cohortPages && (
+              <div className="axis-tabs" role="tablist" aria-label="보고서 언어">
+                {(['ko', 'en'] as const).map((k) => (
+                  <button
+                    type="button"
+                    key={k}
+                    role="tab"
+                    aria-selected={reportLang === k}
+                    className={`axis-tab${reportLang === k ? ' is-on' : ''}`}
+                    onClick={() => setLangChoice(k)}
+                  >
+                    {k === 'ko' ? '한국어' : 'English'}
+                  </button>
+                ))}
+              </div>
+            )}
             <button
               type="button"
               className="btn"
@@ -739,7 +765,7 @@ export default function PeriodicReport() {
               disabled={!printReady}
               title={printReady ? undefined : '비교 그룹 · 근거 기록을 다 불러온 뒤 인쇄할 수 있습니다'}
             >
-              {printReady ? '인쇄 · PDF 저장' : '보고서 준비 중…'}
+              {printReady ? (en ? '영문판 인쇄 · PDF 저장' : '인쇄 · PDF 저장') : '보고서 준비 중…'}
             </button>
           </div>
         )}
@@ -749,7 +775,7 @@ export default function PeriodicReport() {
         있는 동안만 있는 규칙이다(Site AEO 인쇄는 자기 머리말을 쓴다). 첫 쪽은 표지에 같은 말이 있어 머리말을 뺀다.
       */}
       {card && (
-        <style>{`@media print { @page { size: A4; margin: 14mm 12mm 16mm; @top-right { content: ${cssString(`${reportBrand} · ${reportLabel} 정기진단 보고서`)}; font: 8pt 'Gothic A1', 'Malgun Gothic', sans-serif; color: #6b7280; } @bottom-center { content: counter(page) " / " counter(pages); font: 8pt 'Gothic A1', 'Malgun Gothic', sans-serif; color: #6b7280; } } @page :first { @top-right { content: none; } } }`}</style>
+        <style>{`@media print { @page { size: A4; margin: 14mm 12mm 16mm; @top-right { content: ${cssString(pageHeader)}; font: 8pt 'Gothic A1', 'Malgun Gothic', sans-serif; color: #6b7280; } @bottom-center { content: counter(page) " / " counter(pages); font: 8pt 'Gothic A1', 'Malgun Gothic', sans-serif; color: #6b7280; } } @page :first { @top-right { content: none; } } }`}</style>
       )}
       <p className="page-lead no-print">
         이번 주 스코어카드를 지표별로 진단하고, 약한 지표를 우선순위가 매겨진 실행 가능한 개선안으로 정리합니다. 모든
@@ -765,7 +791,7 @@ export default function PeriodicReport() {
       {!loading && history.length === 0 && <p className="muted">아직 저장된 주간 데이터가 없습니다. 먼저 측정을 실행하세요.</p>}
 
       {card && report && (
-        <>
+        <div className={`report-body${en ? ' report-lang-en' : ''}`}>
           <div className="filters no-print">
             <div className="axis-tabs" role="tablist" aria-label="보고 기간">
               {(['week', 'month'] as const).map((k) => (
@@ -803,10 +829,17 @@ export default function PeriodicReport() {
             문장은 코드 템플릿이고, 수는 판정 기록에서 센 그대로다. 점수 칩은 두지 않는다 — 바로 아래
             타일이 같은 숫자를 더 크게 보여 주고, 이름까지 갈리면('AEO 43') 두 값처럼 읽힌다.
           */}
+          {en && (
+            <p className="hint no-print report-lang-note">
+              영문판은 앞 다섯 쪽(표지 · 한눈에 · 읽는 법 · 공통 질문 · 전용 질문)만 영어로 인쇄합니다. 그 아래 한국어 본문은 화면에만 남고 종이에는
+              싣지 않습니다.
+            </p>
+          )}
           {cohortPages && (
             <ReportCohortPages
               pages={cohortPages}
               card={card}
+              lang={reportLang}
               prevBankVersion={history.filter((h) => h.weekOf < card.weekOf).at(-1)?.questionBankVersion ?? null}
             />
           )}
@@ -1411,7 +1444,7 @@ export default function PeriodicReport() {
             개선제안은 측정 지표의 강약을 규칙으로 매핑한 가이드입니다. 실제 반영 효과는 다음 측정에서 확인하세요.
             <span className="no-print"> 점수·수치는 리포트 단계에서 재계산하지 않습니다.</span>
           </p>
-        </>
+        </div>
       )}
     </>
   )

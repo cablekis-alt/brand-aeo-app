@@ -11774,6 +11774,8 @@ button.ps-grid-cell:hover { border-color: var(--ink-2); }
 .rcp-table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .rcp .rcp-table th, .rcp .rcp-table td { text-align: left; }
 .rcp .rcp-table td:first-child { white-space: nowrap; }
+/* 긴 글자 칸(질문 예 · 다른 이름 · 이름 넣은 질문 설명)은 줄을 바꾼다 — 전역 td 규칙은 첫 칸 밖을 한 줄로 묶는다. */
+.rcp .rcp-table td.wrap { white-space: normal; }
 .rcp .rcp-table .r { text-align: right; }
 .rcp .rcp-table .c { text-align: center; }
 .rcp .table-wrap { border: 0; padding: 0; }
@@ -11807,6 +11809,18 @@ tr.self .rcp-bar i { background: var(--accent); }
 .rcp-pill-head { margin: 0 0 6px; font-size: 12px; color: var(--ink-2); }
 .rcp-pill-head + .rcp-pills { margin-bottom: 10px; }
 .rcp-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+/* 영문판 — 주제 대신 질문 문장(안 불린 질문 · 대신 불린 곳). */
+.rcp-qlist { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 12.5px; }
+.rcp-qlist q { display: block; }
+.rcp-q-instead { color: var(--bad); font-size: 12px; }
+.rcp-examples { display: grid; gap: 2px; font-size: 12.5px; }
+.rcp[lang='en'] { word-break: normal; }
+/* 보고서 본문 묶음 — 화면 배치는 그대로(묶음 상자를 만들지 않는다). 영문판 인쇄는 앞 다섯 쪽만. */
+.report-body { display: contents; }
+.page-actions .axis-tabs { margin: 0; }
+@media print {
+  .report-lang-en > :not(.rcp) { display: none !important; }
+}
 .rcp-pill { font-size: 12px; border-radius: 99px; padding: 1px 8px; border: 1px solid var(--line); background: var(--surface-2); }
 .rcp-pill.hit { background: var(--good-soft); border-color: var(--good-mark); color: var(--good); }
 .rcp-pill.miss { background: var(--bad-soft); border-color: var(--bad-soft); color: var(--bad); }

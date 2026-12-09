@@ -2,7 +2,7 @@ import type { WeeklyScorecard } from '../prompts/b8-report'
 import type { RunAnswers } from './api'
 import { compareConditions } from './comparability'
 import { textKey } from './cohortExam'
-import { ENGINE_LABEL } from './format'
+import { ENGINE_LABEL, weekLabel } from './format'
 import { isScoredAgnostic } from './questionScope'
 import type { CohortRow } from './reviewReport'
 import type { QuestionBank, QuestionRepeatAnalysis, QuestionSpec as BankQuestion } from './types'
@@ -24,6 +24,9 @@ type QuestionSpec = BankQuestion & { cohortShared?: boolean; examFrom?: string }
  */
 
 export type GroupKey = 'common' | 'dedicated'
+
+/** 보고서 언어 — 영문판은 앞 다섯 쪽만 만든다(2026-12-09 결정). 브랜드 이름 · 질문 문장은 기록 그대로 둔다. */
+export type ReportLang = 'ko' | 'en'
 
 export interface GroupStat {
   /** 이 브랜드 기록에서 찾은 묶음 질문 수 · 응답 수 · 불린 응답 수. */
@@ -66,11 +69,23 @@ export interface TopicPill {
   instead: string | null
 }
 
+/** 질문 한 문장 — 이 브랜드가 불렸나, 안 불렸으면 대신 가장 많이 불린 곳(영문판은 주제 이름 대신 이것을 쓴다). */
+export interface QuestionPill {
+  text: string
+  hit: boolean
+  instead: string | null
+  /** 대신 불린 곳의 불린 답 수 — 안 불린 질문을 이 순으로 보인다. */
+  insteadCount: number
+}
+
 export interface GroupInfo {
   key: GroupKey
   label: string
+  labelEn: string
   questions: number
   topics: string[]
+  /** 질문지 순서 앞 두 문장 — 영문판 「읽는 법」 쪽의 예. */
+  examples: string[]
 }
 
 export interface RankInGroup {
@@ -91,6 +106,7 @@ export interface CohortPages {
   /** 이름 없는 질문에서 불린 응답 중 자사 사이트를 단 응답 — 엔진별까지. */
   ownedInMentioned: { mentioned: number; owned: number; byEngine: Record<string, { mentioned: number; owned: number }> }
   topics: Record<GroupKey, TopicPill[]>
+  questions: Record<GroupKey, QuestionPill[]>
   /** 이 브랜드 직전 측정 — 「직전 측정」 칸 머리. 견줄 수 없으면 null. */
   prevRun: { at: string | null; weekOf: string; bankVersion: string | null } | null
 }
@@ -139,6 +155,7 @@ function prevCounts(p: PrevInput | null | undefined, keys: Record<GroupKey, Set<
 }
 
 const GROUP_LABEL: Record<GroupKey, string> = { common: '공통 질문', dedicated: '전용 질문' }
+const GROUP_LABEL_EN: Record<GroupKey, string> = { common: 'Shared questions', dedicated: 'Dedicated questions' }
 
 function emptyStat(engines: string[]): GroupStat {
   return { questions: 0, responses: 0, mentioned: 0, byEngine: Object.fromEntries(engines.map((e) => [e, 0])), avgRank: null, firstRank: 0, owned: 0 }
@@ -269,18 +286,43 @@ export function buildCohortPages(input: PageInput): CohortPages | null {
     common: topicPills(specs.common, keys, brands, banks, analyses),
     dedicated: hasDedicated ? topicPills(specs.dedicated, keys, brands, banks, analyses) : [],
   }
+  const questionPills = (list: QuestionSpec[]): QuestionPill[] =>
+    labelPills(new Map(list.map((q) => [textKey(q.text), q.text.trim()])), keys, brands, banks, analyses).map((p) => ({
+      text: p.label,
+      hit: p.hit,
+      instead: p.instead,
+      insteadCount: p.insteadCount,
+    }))
+  const examples = (list: QuestionSpec[]) => list.slice(0, 2).map((q) => q.text.trim())
 
   return {
     engines,
     brands,
     self,
     groups: {
-      common: { key: 'common', label: hasDedicated ? GROUP_LABEL.common : '이름 없는 질문', questions: specs.common.length, topics: uniqueTopics(specs.common) },
-      dedicated: hasDedicated ? { key: 'dedicated', label: GROUP_LABEL.dedicated, questions: specs.dedicated.length, topics: uniqueTopics(specs.dedicated) } : null,
+      common: {
+        key: 'common',
+        label: hasDedicated ? GROUP_LABEL.common : '이름 없는 질문',
+        labelEn: hasDedicated ? GROUP_LABEL_EN.common : 'Unbranded questions',
+        questions: specs.common.length,
+        topics: uniqueTopics(specs.common),
+        examples: examples(specs.common),
+      },
+      dedicated: hasDedicated
+        ? {
+            key: 'dedicated',
+            label: GROUP_LABEL.dedicated,
+            labelEn: GROUP_LABEL_EN.dedicated,
+            questions: specs.dedicated.length,
+            topics: uniqueTopics(specs.dedicated),
+            examples: examples(specs.dedicated),
+          }
+        : null,
     },
     named,
     ownedInMentioned: { mentioned: om, owned: oo, byEngine: ownedByEngine },
     topics,
+    questions: { common: questionPills(specs.common), dedicated: hasDedicated ? questionPills(specs.dedicated) : [] },
     prevRun:
       (self.prev.common || self.prev.dedicated) && input.previous?.[card.tenantId]
         ? {
@@ -300,10 +342,21 @@ function topicPills(
   banks: Record<string, QuestionBank | null>,
   analyses: Record<string, QuestionRepeatAnalysis[] | null>,
 ): TopicPill[] {
-  const topicOfKey = new Map(questions.filter((q) => q.topic?.trim()).map((q) => [textKey(q.text), q.topic!.trim()]))
-  // 주제 → 브랜드 → 불린 응답 수
+  const labelOfKey = new Map(questions.filter((q) => q.topic?.trim()).map((q) => [textKey(q.text), q.topic!.trim()]))
+  return labelPills(labelOfKey, keys, brands, banks, analyses).map((p) => ({ topic: p.label, hit: p.hit, instead: p.instead }))
+}
+
+/** 문장 키 → 이름(주제 또는 질문 문장)별로 브랜드마다 불린 답을 센다. 같은 이름의 문장은 하나로 묶는다. */
+function labelPills(
+  labelOfKey: Map<string, string>,
+  keys: Record<GroupKey, Set<string>>,
+  brands: PageBrand[],
+  banks: Record<string, QuestionBank | null>,
+  analyses: Record<string, QuestionRepeatAnalysis[] | null>,
+): { label: string; hit: boolean; instead: string | null; insteadCount: number }[] {
+  // 이름 → 브랜드 → 불린 응답 수
   const counts = new Map<string, Map<string, number>>()
-  for (const t of topicOfKey.values()) counts.set(t, new Map())
+  for (const t of labelOfKey.values()) counts.set(t, new Map())
   for (const b of brands) {
     const bank = banks[b.tenantId]
     const list = analyses[b.tenantId]
@@ -313,28 +366,30 @@ function topicPills(
     const byId = new Map(bank.questions.map((q) => [q.questionId, q]))
     for (const a of [...split.common, ...split.dedicated]) {
       if (!a.mentioned) continue
-      const topic = topicOfKey.get(textKey(byId.get(a.questionId)!.text))
-      if (!topic) continue
-      const m = counts.get(topic)!
+      const label = labelOfKey.get(textKey(byId.get(a.questionId)!.text))
+      if (!label) continue
+      const m = counts.get(label)!
       m.set(b.tenantId, (m.get(b.tenantId) ?? 0) + 1)
     }
   }
   const selfId = brands.find((b) => b.isSelf)!.tenantId
-  return [...counts].map(([topic, m]) => {
+  return [...counts].map(([label, m]) => {
     const hit = (m.get(selfId) ?? 0) > 0
     let instead: string | null = null
+    let insteadCount = 0
     if (!hit) {
       const best = [...m].filter(([id]) => id !== selfId).sort((a, b) => b[1] - a[1])[0]
       instead = best ? (brands.find((b) => b.tenantId === best[0])?.brandName ?? null) : null
+      insteadCount = best?.[1] ?? 0
     }
-    return { topic, hit, instead }
+    return { label, hit, instead, insteadCount }
   })
 }
 
 // ───────── 문장 ─────────
 
 export const pctText = (k: number, n: number) => (n > 0 ? `${Math.round((k / n) * 100)}%` : '—')
-const rankText = (r: number | null) => (r === null ? '—' : `${r.toFixed(1)}위`)
+const rankText = (r: number | null, lang: ReportLang = 'ko') => (r === null ? '—' : lang === 'en' ? r.toFixed(1) : `${r.toFixed(1)}위`)
 const engineLabel = (e: string) => ENGINE_LABEL[e] ?? e
 
 /** 묶음에서 불린 응답 수로 매긴 순위(1-2-2-4). 그 묶음 값이 없는 곳은 빼고 센다. */
@@ -348,13 +403,23 @@ export function rankInGroup(pages: CohortPages, pick: (b: PageBrand) => GroupSta
   return { rank: better + 1, tied: same > 1, bestOther: others[0] ?? null }
 }
 
-const placeText = (r: RankInGroup) => `${r.tied ? '공동 ' : ''}${r.rank}위`
+/** 순위 — 「공동 2위」 · 「tied #2」. */
+export const placeText = (r: { rank: number; tied: boolean }, lang: ReportLang = 'ko') =>
+  lang === 'en' ? `${r.tied ? 'tied ' : ''}#${r.rank}` : `${r.tied ? '공동 ' : ''}${r.rank}위`
+
+/** 주차 — 「2026년 50주차」 · 「2026 W50」. */
+export const reportWeekLabel = (weekOf: string, lang: ReportLang = 'ko') =>
+  lang === 'en' ? weekOf.replace(/^(\d{4})-W(\d{2})$/, (_, y: string, w: string) => `${y} W${Number(w)}`) : weekLabel(weekOf)
+
+/** 묶음 이름 — 언어별. */
+export const groupLabel = (g: GroupInfo, lang: ReportLang = 'ko') => (lang === 'en' ? g.labelEn : g.label)
 
 /** 비교 그룹 곳 수 — 묶음 값이 있는 곳. */
 const countIn = (pages: CohortPages, pick: (b: PageBrand) => GroupStat | null) => pages.brands.filter((b) => pick(b) !== null).length
 
-/** 표지 제목 자동 제안 — 운영자가 고칠 수 있다. 조사 없이 끝나도록 「~부터 꺼내는가」. */
-export function defaultCoverTitle(card: Pick<WeeklyScorecard, 'brandName' | 'industry' | 'region'>): string {
+/** 표지 제목 자동 제안 — 운영자가 고칠 수 있다. 조사 없이 끝나도록 「~부터 꺼내는가」. 영문판은 업종(한국어 기록)을 넣지 않는다. */
+export function defaultCoverTitle(card: Pick<WeeklyScorecard, 'brandName' | 'industry' | 'region'>, lang: ReportLang = 'ko'): string {
+  if (lang === 'en') return `Asked without a brand name, does AI bring up ${card.brandName} first?`
   const english = /영어/.test(card.region ?? '')
   return `${english ? '영어로 묻는 ' : ''}${card.industry} 질문 — AI는 ${card.brandName}부터 꺼내는가`
 }
@@ -366,60 +431,76 @@ export interface CoverText {
   kpis: { label: string; value: string; small: string; note: string; badge: string | null }[]
 }
 
-export function coverText(pages: CohortPages): CoverText {
+export function coverText(pages: CohortPages, lang: ReportLang = 'ko'): CoverText {
+  const en = lang === 'en'
+  const place = (r: RankInGroup) => placeText(r, lang)
   const { self, groups, engines, ownedInMentioned, named } = pages
   const n = pages.brands.length
   const all = rankInGroup(pages, (b) => b.unnamed)
   const allSelf = self.unnamed!
-  const badges: CoverText['badges'] = [{ text: `${placeText(all)} / ${countIn(pages, (b) => b.unnamed)}곳`, tone: all.rank === 1 ? 'good' : 'warn' }]
+  const allCount = countIn(pages, (b) => b.unnamed)
+  const badges: CoverText['badges'] = [{ text: en ? `${place(all)} of ${allCount}` : `${place(all)} / ${allCount}곳`, tone: all.rank === 1 ? 'good' : 'warn' }]
   const kpis: CoverText['kpis'] = []
   const leaderBadge = (r: RankInGroup, value: (b: PageBrand) => string) =>
     r.bestOther
       ? r.rank === 1 && !r.tied
-        ? `1위 · 2위 ${r.bestOther.brandName} ${value(r.bestOther)}`
+        ? en
+          ? `#1 · #2 ${r.bestOther.brandName} ${value(r.bestOther)}`
+          : `1위 · 2위 ${r.bestOther.brandName} ${value(r.bestOther)}`
         : r.rank === 1
-          ? `공동 1위 · ${r.bestOther.brandName} ${value(r.bestOther)}`
-          : `${placeText(r)} · 1위 ${r.bestOther.brandName} ${value(r.bestOther)}`
+          ? en
+            ? `tied #1 · ${r.bestOther.brandName} ${value(r.bestOther)}`
+            : `공동 1위 · ${r.bestOther.brandName} ${value(r.bestOther)}`
+          : `${place(r)} · ${en ? '#1' : '1위'} ${r.bestOther.brandName} ${value(r.bestOther)}`
       : null
   kpis.push({
-    label: '이름 없는 질문 언급',
+    label: en ? 'Mentions on unbranded questions' : '이름 없는 질문 언급',
     value: `${allSelf.mentioned}/${allSelf.responses}`,
     small: pctText(allSelf.mentioned, allSelf.responses),
-    note: `브랜드 이름 없이 물은 ${allSelf.questions}문항 × 엔진 ${engines.length}곳`,
+    note: en
+      ? `${allSelf.questions} questions asked without a brand name × ${engines.length} engines`
+      : `브랜드 이름 없이 물은 ${allSelf.questions}문항 × 엔진 ${engines.length}곳`,
     badge: leaderBadge(all, (b) => String(b.unnamed!.mentioned)),
   })
   if (groups.dedicated) {
     const c = rankInGroup(pages, (b) => b.groups.common)
     const d = rankInGroup(pages, (b) => b.groups.dedicated)
-    badges.push({ text: `공통 질문 ${placeText(c)}`, tone: c.rank === 1 ? 'good' : 'warn' })
-    badges.push({ text: `전용 질문 ${placeText(d)}`, tone: d.rank === 1 ? 'good' : 'warn' })
+    badges.push({ text: en ? `Shared questions ${place(c)}` : `공통 질문 ${place(c)}`, tone: c.rank === 1 ? 'good' : 'warn' })
+    badges.push({ text: en ? `Dedicated questions ${place(d)}` : `전용 질문 ${place(d)}`, tone: d.rank === 1 ? 'good' : 'warn' })
     const cs = self.groups.common!
     kpis.push({
-      label: `공통 질문 언급 (${groups.common!.questions}문항)`,
+      label: en ? `Mentions on shared questions (${groups.common!.questions})` : `공통 질문 언급 (${groups.common!.questions}문항)`,
       value: pctText(cs.mentioned, cs.responses),
       small: `${cs.mentioned}/${cs.responses}`,
-      note: '비교 그룹 모든 곳이 똑같이 받은 질문만 — 공정 비교 기준',
+      note: en ? 'Only the questions every brand in the group received — the fair comparison' : '비교 그룹 모든 곳이 똑같이 받은 질문만 — 공정 비교 기준',
       badge: leaderBadge(c, (b) => pctText(b.groups.common!.mentioned, b.groups.common!.responses)),
     })
   } else {
     kpis.push({
-      label: '평균 추천 순위',
-      value: rankText(allSelf.avgRank),
+      label: en ? 'Average recommendation rank' : '평균 추천 순위',
+      value: rankText(allSelf.avgRank, lang),
       small: '',
-      note: `불린 답에서 몇 번째로 추천됐는지 · 첫 추천 ${allSelf.firstRank}답`,
+      note: en
+        ? `Position among the recommendations when mentioned · ${allSelf.firstRank} first picks`
+        : `불린 답에서 몇 번째로 추천됐는지 · 첫 추천 ${allSelf.firstRank}답`,
       badge: null,
     })
   }
+  const domain = self.ownedDomains[0]
   kpis.push({
-    label: '이름 없는 답의 자사 인용',
+    label: en ? 'Official-site citations in unbranded answers' : '이름 없는 답의 자사 인용',
     value: `${ownedInMentioned.owned}/${ownedInMentioned.mentioned}`,
     small: pctText(ownedInMentioned.owned, ownedInMentioned.mentioned),
-    note: `불린 답 중 자사 사이트${self.ownedDomains[0] ? `(${self.ownedDomains[0]})` : ''}를 출처로 단 답`,
-    badge: named ? `이름 넣은 질문은 ${named.owned}/${named.responses}` : null,
+    note: en
+      ? `Answers that mention the brand and cite its official site${domain ? ` (${domain})` : ''} as a source`
+      : `불린 답 중 자사 사이트${domain ? `(${domain})` : ''}를 출처로 단 답`,
+    badge: named ? (en ? `Branded questions: ${named.owned}/${named.responses}` : `이름 넣은 질문은 ${named.owned}/${named.responses}`) : null,
   })
   return {
-    sub: `${self.brandName} · 비교 그룹 ${n - 1}곳 — ${engines.map(engineLabel).join(' · ')} 함께 측정`,
-    verdict: `이름 없는 질문에서 ${countIn(pages, (b) => b.unnamed)}곳 중 ${placeText(all)}`,
+    sub: en
+      ? `${self.brandName} · ${n - 1} comparison brands — measured together on ${engines.map(engineLabel).join(' · ')}`
+      : `${self.brandName} · 비교 그룹 ${n - 1}곳 — ${engines.map(engineLabel).join(' · ')} 함께 측정`,
+    verdict: en ? `${place(all)} of ${allCount} on unbranded questions` : `이름 없는 질문에서 ${allCount}곳 중 ${place(all)}`,
     badges,
     kpis,
   }
@@ -430,11 +511,14 @@ export interface SummaryText {
   cards: { tone: 'lead' | 'lag' | 'gap'; title: string; lines: string[] }[]
 }
 
-export function summaryText(pages: CohortPages): SummaryText {
+export function summaryText(pages: CohortPages, lang: ReportLang = 'ko'): SummaryText {
+  const en = lang === 'en'
+  const place = (r: RankInGroup) => placeText(r, lang)
   const { self, groups, engines, ownedInMentioned, named } = pages
   const all = rankInGroup(pages, (b) => b.unnamed)
   const cards: SummaryText['cards'] = []
-  let title = `이름 없는 질문 ${countIn(pages, (b) => b.unnamed)}곳 중 ${placeText(all)}`
+  const allCount = countIn(pages, (b) => b.unnamed)
+  let title = en ? `${place(all)} of ${allCount} on unbranded questions` : `이름 없는 질문 ${allCount}곳 중 ${place(all)}`
   const groupLine = (key: GroupKey) => {
     const g = groups[key]!
     const pick = (b: PageBrand) => b.groups[key]
@@ -442,47 +526,72 @@ export function summaryText(pages: CohortPages): SummaryText {
     const s = self.groups[key]!
     const others = pages.brands.filter((b) => !b.isSelf && pick(b) !== null)
     const maxOther = Math.max(0, ...others.map((b) => pick(b)!.mentioned))
-    const head = `${g.label} ${g.questions}문항에서 ${s.mentioned}/${s.responses}(${pctText(s.mentioned, s.responses)})`
+    const head = en
+      ? `${g.labelEn} (${g.questions}): ${s.mentioned}/${s.responses} (${pctText(s.mentioned, s.responses)})`
+      : `${g.label} ${g.questions}문항에서 ${s.mentioned}/${s.responses}(${pctText(s.mentioned, s.responses)})`
+    const leadPct = r.bestOther ? pctText(pick(r.bestOther)!.mentioned, pick(r.bestOther)!.responses) : ''
     const tail =
       r.rank === 1 && !r.tied
-        ? `다른 ${others.length}곳은 많아야 ${maxOther}번`
+        ? en
+          ? `the other ${others.length} brands at most ${maxOther}`
+          : `다른 ${others.length}곳은 많아야 ${maxOther}번`
         : r.bestOther
-          ? `${placeText(r)} · ${r.rank === 1 ? '함께' : '1위'} ${r.bestOther.brandName} ${pctText(pick(r.bestOther)!.mentioned, pick(r.bestOther)!.responses)}`
-          : placeText(r)
+          ? en
+            ? `${place(r)} · ${r.rank === 1 ? 'with' : '#1'} ${r.bestOther.brandName} ${leadPct}`
+            : `${place(r)} · ${r.rank === 1 ? '함께' : '1위'} ${r.bestOther.brandName} ${leadPct}`
+          : place(r)
     return { r, s, line: `${head} — ${tail}.` }
   }
+  const whenMentioned = (s: GroupStat, lag: boolean) =>
+    en
+      ? `${lag ? 'Even when mentioned' : 'When mentioned'}: average rank ${rankText(s.avgRank, lang)}, ${s.firstRank} first picks.`
+      : `${lag ? '불려도' : '불리면'} 평균 ${rankText(s.avgRank)}, 첫 추천 ${s.firstRank}답입니다.`
+  const T = en ? { lead: 'Ahead', lag: 'Behind', gap: 'Gaps' } : { lead: '앞선 곳', lag: '뒤진 곳', gap: '비어 있는 곳' }
   if (groups.dedicated) {
     const c = groupLine('common')
     const d = groupLine('dedicated')
-    title = `${title} — 공통 질문 ${placeText(c.r)} · 전용 질문 ${placeText(d.r)}`
+    title = en ? `${title} — shared questions ${place(c.r)} · dedicated questions ${place(d.r)}` : `${title} — 공통 질문 ${place(c.r)} · 전용 질문 ${place(d.r)}`
     const [lead, lag] = d.r.rank < c.r.rank || (d.r.rank === c.r.rank && d.s.mentioned / d.s.responses >= c.s.mentioned / c.s.responses) ? [d, c] : [c, d]
-    cards.push({ tone: 'lead', title: '앞선 곳', lines: [lead.line, `불리면 평균 ${rankText(lead.s.avgRank)}, 첫 추천 ${lead.s.firstRank}답입니다.`] })
-    cards.push({ tone: 'lag', title: '뒤진 곳', lines: [lag.line, `불려도 평균 ${rankText(lag.s.avgRank)}, 첫 추천 ${lag.s.firstRank}답입니다.`] })
+    cards.push({ tone: 'lead', title: T.lead, lines: [lead.line, whenMentioned(lead.s, false)] })
+    cards.push({ tone: 'lag', title: T.lag, lines: [lag.line, whenMentioned(lag.s, true)] })
   } else if (self.unnamed!.mentioned === 0) {
     // 한 번도 불리지 않았으면 「앞선 곳」이 없다 — 위치와 함께 뒤진 곳 하나로만 쓴다.
     const c = groupLine('common')
-    cards.push({ tone: 'lag', title: '뒤진 곳', lines: [c.line, '엔진 모두에서 한 번도 불리지 않았습니다.'] })
+    cards.push({ tone: 'lag', title: T.lag, lines: [c.line, en ? 'Not mentioned by any engine.' : '엔진 모두에서 한 번도 불리지 않았습니다.'] })
   } else {
     const c = groupLine('common')
-    cards.push({ tone: 'lead', title: '앞선 곳', lines: [c.line, `불리면 평균 ${rankText(c.s.avgRank)}, 첫 추천 ${c.s.firstRank}답입니다.`] })
+    cards.push({ tone: 'lead', title: T.lead, lines: [c.line, whenMentioned(c.s, false)] })
     const s = self.unnamed!
     const weakest = [...engines].sort((a, b) => (s.byEngine[a] ?? 0) - (s.byEngine[b] ?? 0))[0]
     cards.push({
       tone: 'lag',
-      title: '뒤진 곳',
-      lines: [`엔진별로는 ${engineLabel(weakest)}에서 ${s.byEngine[weakest] ?? 0}/${s.questions}번으로 가장 적게 불렸습니다.`],
+      title: T.lag,
+      lines: [
+        en
+          ? `By engine, ${engineLabel(weakest)} mentioned it least: ${s.byEngine[weakest] ?? 0}/${s.questions}.`
+          : `엔진별로는 ${engineLabel(weakest)}에서 ${s.byEngine[weakest] ?? 0}/${s.questions}번으로 가장 적게 불렸습니다.`,
+      ],
     })
   }
   const gap: string[] = []
-  if (ownedInMentioned.mentioned === 0) gap.push('이름 없는 질문에서 불린 답이 없어 자사 인용을 볼 수 없습니다.')
+  if (ownedInMentioned.mentioned === 0)
+    gap.push(en ? 'No mentions on unbranded questions, so official-site citations cannot be assessed.' : '이름 없는 질문에서 불린 답이 없어 자사 인용을 볼 수 없습니다.')
   else {
     const zero = engines.filter((e) => (ownedInMentioned.byEngine[e]?.mentioned ?? 0) > 0 && ownedInMentioned.byEngine[e].owned === 0).map(engineLabel)
+    const zeroList = zero.map((z) => `${z} 0`).join(' · ')
     gap.push(
-      `이름 없는 질문에서 불린 답 ${ownedInMentioned.mentioned}개 중 자사 사이트를 출처로 단 답은 ${ownedInMentioned.owned}개입니다${zero.length ? `(${zero.map((z) => `${z} 0`).join(' · ')})` : ''}.`,
+      en
+        ? `Of ${ownedInMentioned.mentioned} answers that mention the brand on unbranded questions, ${ownedInMentioned.owned} cite the official site${zero.length ? ` (${zeroList})` : ''}.`
+        : `이름 없는 질문에서 불린 답 ${ownedInMentioned.mentioned}개 중 자사 사이트를 출처로 단 답은 ${ownedInMentioned.owned}개입니다${zero.length ? `(${zeroList})` : ''}.`,
     )
   }
-  if (named) gap.push(`이름을 넣어 물으면 ${named.responses}답 중 ${named.owned}답이 자사 사이트를 답니다.`)
-  cards.push({ tone: 'gap', title: '비어 있는 곳', lines: gap })
+  if (named)
+    gap.push(
+      en
+        ? `With the brand name in the question, ${named.owned} of ${named.responses} answers cite the official site.`
+        : `이름을 넣어 물으면 ${named.responses}답 중 ${named.owned}답이 자사 사이트를 답니다.`,
+    )
+  cards.push({ tone: 'gap', title: T.gap, lines: gap })
   return { title, cards }
 }
 
@@ -491,8 +600,10 @@ export interface GroupPageText {
   lines: string[]
 }
 
-export function groupPageText(pages: CohortPages, key: GroupKey): GroupPageText {
+export function groupPageText(pages: CohortPages, key: GroupKey, lang: ReportLang = 'ko'): GroupPageText {
+  const en = lang === 'en'
   const g = pages.groups[key]!
+  const label = groupLabel(g, lang)
   const pick = (b: PageBrand) => b.groups[key]
   const r = rankInGroup(pages, pick)
   const s = pages.self.groups[key]!
@@ -501,21 +612,29 @@ export function groupPageText(pages: CohortPages, key: GroupKey): GroupPageText 
   const maxOther = Math.max(0, ...others.map((b) => pick(b)!.mentioned))
   const lead = r.bestOther
   const leadStat = lead ? pick(lead)! : null
+  const me = pages.self.brandName
   const title =
     r.rank === 1 && !r.tied
-      ? `${g.label} ${g.questions}문항 — ${pages.self.brandName} ${s.mentioned}/${s.responses}, 나머지는 많아야 ${maxOther}`
-      : `${g.label} ${g.questions}문항 — ${lead!.brandName} ${pctText(leadStat!.mentioned, leadStat!.responses)}, ${pages.self.brandName} ${pctText(s.mentioned, s.responses)}`
+      ? en
+        ? `${label} (${g.questions}) — ${me} ${s.mentioned}/${s.responses}, the rest at most ${maxOther}`
+        : `${label} ${g.questions}문항 — ${me} ${s.mentioned}/${s.responses}, 나머지는 많아야 ${maxOther}`
+      : en
+        ? `${label} (${g.questions}) — ${lead!.brandName} ${pctText(leadStat!.mentioned, leadStat!.responses)}, ${me} ${pctText(s.mentioned, s.responses)}`
+        : `${label} ${g.questions}문항 — ${lead!.brandName} ${pctText(leadStat!.mentioned, leadStat!.responses)}, ${me} ${pctText(s.mentioned, s.responses)}`
   const lines = [
-    `${pages.self.brandName}: ${s.mentioned}/${s.responses}(${pctText(s.mentioned, s.responses)}) · ${n}곳 중 ${placeText(r)}.`,
+    en
+      ? `${me}: ${s.mentioned}/${s.responses} (${pctText(s.mentioned, s.responses)}) · ${placeText(r, lang)} of ${n}.`
+      : `${me}: ${s.mentioned}/${s.responses}(${pctText(s.mentioned, s.responses)}) · ${n}곳 중 ${placeText(r)}.`,
   ]
   if (lead && leadStat) {
-    lines.push(
-      r.rank === 1 && !r.tied
-        ? `다음은 ${lead.brandName} ${leadStat.mentioned}/${leadStat.responses}(${pctText(leadStat.mentioned, leadStat.responses)}).`
-        : `가장 많이 불린 곳: ${lead.brandName} ${leadStat.mentioned}/${leadStat.responses}(${pctText(leadStat.mentioned, leadStat.responses)}).`,
-    )
+    const k = `${lead.brandName} ${leadStat.mentioned}/${leadStat.responses}${en ? ' ' : ''}(${pctText(leadStat.mentioned, leadStat.responses)})`
+    lines.push(r.rank === 1 && !r.tied ? (en ? `Next: ${k}.` : `다음은 ${k}.`) : en ? `Most mentioned: ${k}.` : `가장 많이 불린 곳: ${k}.`)
     if (s.avgRank !== null && leadStat.avgRank !== null)
-      lines.push(`불렸을 때 평균 추천 순위 — ${pages.self.brandName} ${rankText(s.avgRank)} · ${lead.brandName} ${rankText(leadStat.avgRank)} (작을수록 첫 추천에 가까움).`)
+      lines.push(
+        en
+          ? `Average recommendation rank when mentioned — ${me} ${rankText(s.avgRank, lang)} · ${lead.brandName} ${rankText(leadStat.avgRank, lang)} (lower is closer to the first pick).`
+          : `불렸을 때 평균 추천 순위 — ${me} ${rankText(s.avgRank)} · ${lead.brandName} ${rankText(leadStat.avgRank)} (작을수록 첫 추천에 가까움).`,
+      )
   }
   // 직전 측정과 견주기 — 이 브랜드와 이번에 많이 불린 곳 두 곳까지(같은 응답 수일 때만 「a → b」).
   const pairs = [pages.self, ...[...others].sort((a, b) => pick(b)!.mentioned - pick(a)!.mentioned)]
@@ -523,7 +642,8 @@ export function groupPageText(pages: CohortPages, key: GroupKey): GroupPageText 
     .filter((b) => b.prev[key] && b.prev[key]!.responses === pick(b)!.responses)
     .slice(0, 3)
   if (pages.self.prev[key] && pairs.length > 0) {
-    lines.push(`직전 측정과 견주면 — ${pairs.map((b) => `${b.brandName} ${b.prev[key]!.mentioned} → ${pick(b)!.mentioned}`).join(', ')}답.`)
+    const list = pairs.map((b) => `${b.brandName} ${b.prev[key]!.mentioned} → ${pick(b)!.mentioned}`).join(', ')
+    lines.push(en ? `Versus the previous run — ${list} answers.` : `직전 측정과 견주면 — ${list}답.`)
   }
   return { title, lines }
 }
