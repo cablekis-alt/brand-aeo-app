@@ -14,7 +14,7 @@ import { isScoredAgnostic } from './questionScope.js'
  */
 
 /** 띄어쓰기 · 대소문자만 다른 문장은 같은 문장이다(server/probeQuestions.ts textKey와 같은 규칙). */
-function textKey(text: string): string {
+export function textKey(text: string): string {
   return text.normalize('NFC').replace(/\s+/g, '').toLowerCase()
 }
 

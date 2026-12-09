@@ -10,12 +10,14 @@ import {
   SiteBreakdownSection,
   TrustChecksBox,
 } from '../components/ReportReviewSections'
+import ReportCohortPages from '../components/ReportCohortPages'
 import ReportSearchAi from '../components/ReportSearchAi'
 import ScoreTrendChart from '../components/ScoreTrendChart'
 import WeekPicker from '../components/WeekPicker'
 import { useTenant } from '../context/useTenant'
 import { UrlLink } from '../components/CitationBits'
 import {
+  fetchTenants,
   loadActionStates,
   loadCitationBreakdown,
   loadCitationSources,
@@ -28,6 +30,7 @@ import {
   type HistoryCell,
   type PublishedPost,
   type SiteScoreRecord,
+  type TenantSummary,
 } from '../lib/api'
 import { citationTop, cohortRows, ownedCitationSplit, ownPostCitations, selfReview, trustChecks } from '../lib/reviewReport'
 import { questionCoverage, unnamedOwnedCitation } from '../lib/answerInsights'
@@ -59,6 +62,7 @@ import { ENGINE_LABEL, measureConditionParts, measureConditionText, weekLabel } 
 import { useScorecards } from '../lib/useScorecards'
 import { useWeekSelection } from '../lib/useWeekSelection'
 import { useWeeklyData } from '../lib/useWeeklyData'
+import { buildCohortPages } from '../lib/reportCohortPages'
 import { buildPeriodicReport, PRIORITY_LABEL, scoreBreakdown, STATUS_LABEL, weightTagText, type ScorePartKey } from '../lib/b9-report'
 import { citationDetail, citationsReady, mentionDetail, pct1, reportTileCounts, roundedPoints } from '../lib/reportTiles'
 import type { EeatAnalysis } from '../prompts/b6-eeat'
@@ -495,6 +499,10 @@ export default function PeriodicReport() {
     key: string
     members: WeeklyScorecard[]
     banks: Record<string, QuestionBank | null>
+    /** 다른 브랜드의 그 주 질문별 판정 — 앞 다섯 쪽(비교 그룹 측정 보고)이 묶음별로 센다. 못 읽은 곳은 null. */
+    analyses: Record<string, QuestionRepeatAnalysis[] | null>
+    /** 경쟁사까지 넣은 브랜드 목록 — 앞 쪽 「비교 대상」의 공식 사이트 · 별칭. 못 읽으면 null(화면의 고객 목록으로 대신). */
+    allTenants: TenantSummary[] | null
     error: string | null
   } | null>(null)
   useEffect(() => {
@@ -510,11 +518,26 @@ export default function PeriodicReport() {
         )
       ).filter((c): c is WeeklyScorecard => c !== null)
       const banks = await Promise.all(members.map(async (c) => [c.tenantId, await loadQuestionBank(c.tenantId, c.questionBankVersion)] as const))
-      return { members, banks: Object.fromEntries(banks) }
+      // 판정 기록은 한 곳이 실패해도 나머지는 쓴다 — 못 읽은 곳은 앞 쪽들에서 「—」(확인 불가)로 보인다.
+      const analyses = await Promise.all(
+        members.map(async (c) => {
+          try {
+            return [c.tenantId, await loadQuestionAnalyses(c.tenantId, c.weekOf)] as const
+          } catch (err) {
+            console.warn(`[report] ${c.tenantId} ${c.weekOf} 판정 기록을 읽지 못했습니다`, err)
+            return [c.tenantId, null] as const
+          }
+        }),
+      )
+      const allTenants = await fetchTenants(5000, true).catch((err: unknown) => {
+        console.warn('[report] 경쟁사 목록을 읽지 못했습니다', err)
+        return null
+      })
+      return { members, banks: Object.fromEntries(banks), analyses: Object.fromEntries(analyses), allTenants }
     }
     load().then(
       (data) => alive && setCohortData({ key, ...data, error: null }),
-      (err: unknown) => alive && setCohortData({ key, members: [], banks: {}, error: err instanceof Error ? err.message : String(err) }),
+      (err: unknown) => alive && setCohortData({ key, members: [], banks: {}, analyses: {}, allTenants: null, error: err instanceof Error ? err.message : String(err) }),
     )
     return () => {
       alive = false
@@ -530,6 +553,22 @@ export default function PeriodicReport() {
         ? cohortRows(card, cohortLoaded.members, { ...cohortLoaded.banks, [card.tenantId]: evidence?.bank ?? null }, evidence?.analyses)
         : null,
     [card, cohortLoaded, evidence],
+  )
+  /*
+   * 앞 다섯 쪽(표지 · 한눈에 · 읽는 법 · 공통 · 전용 질문) — 주간 보기에서 비교 그룹 기록을 둘 이상 읽었을 때만. 없으면 예전 표지 그대로.
+   */
+  const cohortPages = useMemo(
+    () =>
+      period === 'week' && card && cohort && cohortLoaded && evidence
+        ? buildCohortPages({
+            card,
+            cohort,
+            banks: { ...cohortLoaded.banks, [card.tenantId]: evidence.bank },
+            analyses: { ...cohortLoaded.analyses, [card.tenantId]: evidence.analyses },
+            tenants: cohortLoaded.allTenants ?? tenants,
+          })
+        : null,
+    [period, card, cohort, cohortLoaded, evidence, tenants],
   )
   const checks = useMemo(
     () => (card && cohort && cohortLoaded ? trustChecks(card, history, cohortLoaded.members, cohort, self?.general ?? null) : null),
@@ -804,7 +843,8 @@ export default function PeriodicReport() {
 
   return (
     <>
-      <header className="page-head report-head">
+      {/* 앞 다섯 쪽이 있으면 종이 첫 장은 표지부터 — 화면 머리(「정기진단 보고서」)는 표지 띠와 같은 말이라 종이에서 뺀다. */}
+      <header className={`page-head report-head${cohortPages ? ' no-print' : ''}`}>
         <div className="page-title">
           <p className="page-eyebrow">
             보고 · {brandLabel(tenant, tenants)}
@@ -885,7 +925,15 @@ export default function PeriodicReport() {
             문장은 코드 템플릿이고, 수는 판정 기록에서 센 그대로다. 점수 칩은 두지 않는다 — 바로 아래
             타일이 같은 숫자를 더 크게 보여 주고, 이름까지 갈리면('AEO 43') 두 값처럼 읽힌다.
           */}
-          <section className={`report-cover sev-${report.verdict.tone}`}>
+          {cohortPages && (
+            <ReportCohortPages
+              pages={cohortPages}
+              card={card}
+              prevBankVersion={history.filter((h) => h.weekOf < card.weekOf).at(-1)?.questionBankVersion ?? null}
+            />
+          )}
+          {/* 앞 다섯 쪽이 있으면 예전 표지 · 숫자 칸은 화면에만 둔다 — 종이에는 같은 결론 · 숫자가 앞 쪽에 있다. */}
+          <section className={`report-cover sev-${report.verdict.tone}${cohortPages ? ' no-print' : ''}`}>
             <p className="report-cover-eyebrow">
               {card.brandName} · {weekLabel(card.weekOf)} · {card.industry} · {card.region}
             </p>
@@ -932,7 +980,7 @@ export default function PeriodicReport() {
             그 차이는 브랜드가 아니라 측정 방식이 만든 것이다 — 앱 전체 규칙(comparability.ts)을 표지 · 지표별 진단과 함께 쓴다.
             Site 점수는 엔진과 무관하게 페이지를 읽은 값이라 같은 주소 · 같은 수집 방식인지만 본다(siteComparable).
           */}
-          <section className="report-tiles">
+          <section className={`report-tiles${cohortPages ? ' no-print' : ''}`}>
             <article>
               <p className="tile-label">Brand AEO Score{period === 'month' && ' 월 평균'}</p>
               <p className="tile-value">
