@@ -126,31 +126,44 @@ export interface CompactSummary {
   todos: CompactTodo[]
 }
 
-/** 안 불린 주제를 대신 불린 곳별로 — 아무도 안 불린 주제는 따로. */
+/** 주제 하나 — 같은 이름이 두 묶음(모두가 받는 질문 · 맞춤 질문)에 있으면 한 주제로 합치고 keys에 둘 다 적는다. */
+export interface TopicItem {
+  topic: string
+  keys: GroupKey[]
+}
+
+/**
+ * 주제를 세 칸으로 — 불린 · 아무도 못 가진 · 대신 불린 곳별. 같은 이름의 주제는 묶음과 상관없이 한 주제로 센다(2026-12-10 사용자 결정 —
+ * 「방문 전 확인」이 두 묶음에 따로 세어져 32개로 나왔다). 합친 주제는 어느 묶음에서든 불렸으면 「불린 주제」, 아니면 먼저 대신 불린 곳
+ * (모두가 받는 질문 쪽 먼저), 그것도 없으면 「아무도」.
+ */
 export function topicSplit(pages: CohortPages): {
-  hit: { topic: string; key: GroupKey }[]
-  open: { topic: string; key: GroupKey }[]
-  taken: { brand: string; topics: { topic: string; key: GroupKey }[] }[]
+  hit: TopicItem[]
+  open: TopicItem[]
+  taken: { brand: string; topics: TopicItem[] }[]
   total: number
 } {
-  const hit: { topic: string; key: GroupKey }[] = []
-  const open: { topic: string; key: GroupKey }[] = []
-  const byBrand = new Map<string, { topic: string; key: GroupKey }[]>()
+  const merged = new Map<string, { keys: GroupKey[]; hit: boolean; instead: string | null }>()
   for (const key of ['common', 'dedicated'] as const) {
     for (const p of pages.topics[key]) {
-      const t = { topic: p.topic, key }
-      if (p.hit) hit.push(t)
-      else if (!p.instead) open.push(t)
-      else byBrand.set(p.instead, [...(byBrand.get(p.instead) ?? []), t])
+      const m = merged.get(p.topic) ?? { keys: [], hit: false, instead: null }
+      if (!m.keys.includes(key)) m.keys.push(key)
+      m.hit ||= p.hit
+      m.instead ??= p.instead
+      merged.set(p.topic, m)
     }
   }
-  const taken = [...byBrand].map(([brand, topics]) => ({ brand, topics })).sort((a, b) => b.topics.length - a.topics.length)
-  return {
-    hit,
-    open,
-    taken,
-    total: hit.length + open.length + taken.reduce((n, t) => n + t.topics.length, 0),
+  const hit: TopicItem[] = []
+  const open: TopicItem[] = []
+  const byBrand = new Map<string, TopicItem[]>()
+  for (const [topic, m] of merged) {
+    const t = { topic, keys: m.keys }
+    if (m.hit) hit.push(t)
+    else if (!m.instead) open.push(t)
+    else byBrand.set(m.instead, [...(byBrand.get(m.instead) ?? []), t])
   }
+  const taken = [...byBrand].map(([brand, topics]) => ({ brand, topics })).sort((a, b) => b.topics.length - a.topics.length)
+  return { hit, open, taken, total: merged.size }
 }
 
 /** 안 불린 질문(두 묶음) — 대신 불린 답이 많은 순. */
@@ -178,7 +191,7 @@ export function compactTodos(input: CompactInput, lang: Lang = 'ko'): CompactTod
   const out: CompactTodo[] = []
   const split = topicSplit(pages)
   const takenIn = (key: GroupKey) =>
-    split.taken.flatMap((t) => t.topics.filter((x) => x.key === key).map((x) => ({ topic: x.topic, brand: t.brand })))
+    split.taken.flatMap((t) => t.topics.filter((x) => x.keys.includes(key)).map((x) => ({ topic: x.topic, brand: t.brand })))
   const list = (xs: string[], max = 4) =>
     `${xs.slice(0, max).join(' · ')}${xs.length > max ? (en ? ` +${xs.length - max}` : ` 외 ${xs.length - max}`) : ''}`
   const brandsOf = (xs: { brand: string }[]) => [...new Set(xs.map((x) => x.brand))]
@@ -374,7 +387,7 @@ export function compactSummary(input: CompactInput, lang: Lang = 'ko'): CompactS
       : `${compactGroupName(pages, key)}에서 ${pctText(s.mentioned, s.responses)} · ${place(r)}.`
     if (!lag)
       return `${head} ${en ? `When mentioned: average rank ${rankText(s.avgRank, lang)}, ${s.firstRank} first picks.` : `불리면 평균 ${rankText(s.avgRank)}, 첫 추천 ${s.firstRank}답입니다.`}`
-    const taken = split.taken.flatMap((t) => t.topics.filter((x) => x.key === key).map((x) => ({ ...x, brand: t.brand })))
+    const taken = split.taken.flatMap((t) => t.topics.filter((x) => x.keys.includes(key)).map((x) => ({ ...x, brand: t.brand })))
     if (en || taken.length === 0)
       return `${head}${s.mentioned > 0 ? ` ${en ? 'Even when mentioned' : '불려도'} ${en ? `average rank ${rankText(s.avgRank, lang)}.` : `평균 ${rankText(s.avgRank)}입니다.`}` : ''}`
     const top = taken[0]!.brand

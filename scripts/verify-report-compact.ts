@@ -254,6 +254,23 @@ function input(pages: CohortPages, extra: Partial<CompactInput> = {}): CompactIn
   eq('3쪽 영문', compactTopicsTitle(p, 'en'), 'Mentioned in 1 of 5 questions — 1 have no brand mentioned yet')
 }
 
+// ── 같은 이름 주제는 하나로(2026-12-10) — 어느 묶음에서든 불렸으면 불린 주제, 두 묶음 표시
+{
+  const p = pagesOf()
+  p.topics.common.push({ topic: '방문 전 확인', hit: false, instead: '다라시청' })
+  p.topics.dedicated.push({ topic: '방문 전 확인', hit: true, instead: null })
+  const s = topicSplit(p)
+  eq('합침 · 주제 수', s.total, 8)
+  eq('합침 · 불린 주제에 두 묶음', s.hit.find((t) => t.topic === '방문 전 확인')?.keys, ['common', 'dedicated'])
+  check('합침 · 경쟁사 칸에서 빠짐', !s.taken.some((t) => t.topics.some((x) => x.topic === '방문 전 확인')))
+  const q = pagesOf()
+  q.topics.common.push({ topic: '주차', hit: false, instead: '다라시청' })
+  q.topics.dedicated.push({ topic: '주차', hit: false, instead: '마바관광' })
+  const t = topicSplit(q)
+  eq('합침 · 안 불림 → 모두가 받는 질문 쪽 대신 불린 곳', t.taken.find((x) => x.brand === '다라시청')?.topics.find((x) => x.topic === '주차')?.keys, ['common', 'dedicated'])
+  eq('합침 · 한 번만 셈', t.total, 8)
+}
+
 // ── 출처 · 올린 글
 {
   const p = pagesOf()

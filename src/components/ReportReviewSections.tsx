@@ -70,7 +70,18 @@ export function TrustChecksBox({ checks, error }: { checks: TrustCheck[] | null;
  * 그 주 기록을 읽지 못한 브랜드는 표에서 빼고 몇 곳 뺐는지만 적는다 — 저장 목록에는 이름이 없어(내부 id뿐) 고객 종이에 id가
  * 찍힌다. 순위는 뺀 곳까지 포함한 저장 목록 기준 그대로다.
  */
-export function CohortCompareSection({ rows, weekOf, note }: { rows: CohortRow[]; weekOf: string; note?: string | null }) {
+export function CohortCompareSection({
+  rows,
+  weekOf,
+  note,
+  brief = false,
+}: {
+  rows: CohortRow[]
+  weekOf: string
+  note?: string | null
+  /** 본문 다섯 쪽(2쪽)에 실을 때 — 설명 글을 한두 줄로 줄인다(2026-12-10). 자세한 셈법은 부록 「읽는 법」 · 점수 풀이에 있다. */
+  brief?: boolean
+}) {
   const shown = rows.filter((r) => r.loaded)
   const hidden = rows.length - shown.length
   const basis = rows.find((r) => r.isSelf)?.commonBasis
@@ -80,6 +91,14 @@ export function CohortCompareSection({ rows, weekOf, note }: { rows: CohortRow[]
       <h3>같은 주 비교 그룹</h3>
       <div className="table-wrap">
         <table>
+          {brief ? (
+            <caption className="muted">
+              {weekLabel(weekOf)} 비교 그룹 {rows.length}곳
+              {hidden > 0 && ` · 기록을 읽지 못한 ${hidden}곳 뺌`} · 언급률은 이름 없는 질문, 자사 인용률은 모든 질문 기준
+              {basis && ` · 이 브랜드 언급률 · 순위는 공통 질문 ${basis.questions}개 기준`} · 추천 순위 괄호는 순위가 매겨진 답 수
+              {rows.some((r) => r.basisWeekOf) && ' · 「○주차 기록」은 이번 주에 재지 않은 곳의 최근 기록'}
+            </caption>
+          ) : (
           <caption className="muted">
             {weekLabel(weekOf)} 비교 그룹 {rows.length}곳
             {hidden > 0 && ` · 이번 주 기록을 읽지 못한 ${hidden}곳은 표에서 뺐습니다(순위는 ${rows.length}곳 기준)`} · 굵은 줄(이
@@ -91,6 +110,7 @@ export function CohortCompareSection({ rows, weekOf, note }: { rows: CohortRow[]
             미만이면 점수에 그만큼만)
             {rows.some((r) => r.basisWeekOf) && ' · 「○주차 기록」이 붙은 곳은 이번 주에 재지 않아 같은 조건으로 잰 가장 최근 기록입니다'}
           </caption>
+          )}
           <thead>
             <tr>
               <th>브랜드</th>

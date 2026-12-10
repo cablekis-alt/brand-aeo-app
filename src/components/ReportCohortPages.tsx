@@ -265,7 +265,21 @@ function PrevCell({ prev, now }: { prev: { mentioned: number; responses: number 
   )
 }
 
-function GroupPage({ pages, card, gkey, eyebrow, lang }: { pages: CohortPages; card: WeeklyScorecard; gkey: GroupKey; eyebrow: string; lang: ReportLang }) {
+function GroupPage({
+  pages,
+  card,
+  gkey,
+  eyebrow,
+  lang,
+  appendix,
+}: {
+  pages: CohortPages
+  card: WeeklyScorecard
+  gkey: GroupKey
+  eyebrow: string
+  lang: ReportLang
+  appendix: boolean
+}) {
   const t = L[lang]
   const en = lang === 'en'
   const g = pages.groups[gkey]!
@@ -281,7 +295,8 @@ function GroupPage({ pages, card, gkey, eyebrow, lang }: { pages: CohortPages; c
   })
   return (
     <section className="rcp-page">
-      <p className="rcp-eyebrow">{eyebrow}</p>
+      {/* 부록에서는 번호를 글자로 쓰지 않고 부록 번호(CSS 카운터 apx)로 — 묶음이 하나뿐이어도 뒤 절 번호가 이어진다. */}
+      <p className={appendix ? 'rcp-eyebrow apx-num' : 'rcp-eyebrow'}>{appendix ? eyebrow.replace(/^\d+\. /, '') : eyebrow}</p>
       <h2 className="rcp-h2">{text.title}</h2>
       <div className="table-wrap">
         <table className="rcp-table">
@@ -560,7 +575,8 @@ export default function ReportCohortPages({
 
       {/* 3쪽 · 읽는 법 */}
       <section className="rcp-page">
-        <p className="rcp-eyebrow">{t.howTo}</p>
+        {/* 부록에서는 부록 번호(1. 읽는 법 — CSS 카운터 apx)를 붙여 뒤 절과 번호를 잇는다. */}
+        <p className={appendix ? 'rcp-eyebrow apx-num' : 'rcp-eyebrow'}>{t.howTo}</p>
         <h2 className="rcp-h2">{t.howToTitle}</h2>
         <h3 className="rcp-h3">{t.compared}</h3>
         <div className="table-wrap">
@@ -699,6 +715,7 @@ export default function ReportCohortPages({
         pages={pages}
         card={card}
         lang={lang}
+        appendix={appendix}
         gkey="common"
         eyebrow={
           groups.dedicated
@@ -715,6 +732,7 @@ export default function ReportCohortPages({
           pages={pages}
           card={card}
           lang={lang}
+          appendix={appendix}
           gkey="dedicated"
           eyebrow={en ? `3. Dedicated questions · ${groups.dedicated.questions}` : `3. 전용 질문 · ${groups.dedicated.questions}문항`}
         />

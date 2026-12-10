@@ -11911,7 +11911,11 @@ tr.self .rcp-bar i { background: var(--accent); }
 .rcx-delta { margin-left: 4px; font-size: 11px; }
 .rcx-delta.up { color: var(--good); }
 .rcx-delta.down { color: var(--bad); }
-.rcx-wide { width: 26%; }
+.rcx-wide { width: 30%; }
+/* 경쟁 위치 표 — 점수 · 순위는 가운데, 막대 칸은 왼쪽 여백을 두고 넓게(두 칸이 왼쪽으로 몰려 보였다, 2026-12-10). */
+.rcp .rcx-pos th.rcx-wide, .rcp .rcx-pos td.rcx-wide { padding-left: 24px; }
+.rcx-pos .rcx-score { width: 12%; }
+.rcx-pos .rcx-bar { flex: 1 1 auto; max-width: 140px; }
 .rcx-barcell { display: flex; align-items: center; gap: 6px; }
 .rcx-bar { position: relative; flex: 0 0 90px; height: 7px; background: var(--surface-2); border-radius: 2px; }
 .rcx-bar i { position: absolute; inset: 0 auto 0 0; background: var(--line-strong); border-radius: 2px; }
@@ -11928,6 +11932,11 @@ tr.self .rcx-bar i { background: var(--accent); }
 .rcx-taken p { margin: 0 0 6px; font-size: 13px; }
 .rcx-who { color: var(--muted); font-size: 11.5px; font-weight: 400; }
 .rcx-miss { color: var(--bad); font-weight: 700; }
+/* 2쪽 점수 근거(같은 주 비교 그룹) — 부록에서 옮겨 온 절, 제목은 쪽 안 소제목 크기로. */
+.rcx-basis { margin-top: 22px; }
+.rcx-basis h3 { margin: 0 0 8px; font-size: 15px; }
+.rcx-basis caption { font-size: 12px; line-height: 1.5; max-width: none; }
+.rcx-both { font-size: 10.5px; opacity: 0.75; }
 .rcp-pill.open { background: transparent; border-style: dashed; border-color: var(--accent); color: var(--accent); }
 .rcx-q { display: grid; grid-template-columns: 1fr minmax(160px, 34%); gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .rcx-q:last-child { border-bottom: 0; }
@@ -11938,7 +11947,15 @@ tr.self .rcx-bar i { background: var(--accent); }
 .check-inline { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; }
 /* 부록 묶음 — 화면 배치는 그대로(묶음 상자를 만들지 않는다). */
 .report-appendix, .report-plain { display: contents; }
-.report-appendix-head { margin: 12px 0 0; font-size: 18px; padding-top: 16px; border-top: 2px solid var(--line-strong); }
+.report-appendix-head { margin: 12px 0 0; font-size: 18px; padding-top: 16px; border-top: 2px solid var(--line-strong); counter-reset: apx; }
+/*
+ * 부록 번호 — 읽는 법 · 묶음 쪽(apx-num)에서 시작해 뒤 절 제목으로 이어 매긴다(2026-12-10). 화면 전용 상자(no-print)는 세지 않아 화면과 종이의
+ * 번호가 같다. 카운터는 머리(h2)에서 시작해 뒤따르는 형제 · 그 자손에 이어진다(묶음 상자는 display: contents).
+ */
+.apx-num::before,
+.report-appendix > section:not(.no-print) > h3:first-of-type::before { counter-increment: apx; content: counter(apx) '. '; }
+/* 4번 이후 절 제목도 1~3번(rcp-eyebrow)과 같은 글자색 · 크기로(2026-12-10). */
+.report-appendix > section:not(.no-print) > h3:first-of-type { color: var(--accent); font-size: 13px; font-weight: 700; letter-spacing: 0.04em; }
 
 @media screen and (max-width: 900px) {
   .rcx-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }

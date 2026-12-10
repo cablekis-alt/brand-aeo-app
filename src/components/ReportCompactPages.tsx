@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { WeeklyScorecard } from '../prompts/b8-report'
 import { engineLabel, pctText, placeText, rankText, reportWeekLabel, type GroupKey, type GroupStat, type ReportLang } from '../lib/reportCohortPages'
 import {
@@ -58,12 +59,15 @@ export default function ReportCompactPages({
   card,
   lang = 'ko',
   detail,
+  scoreBasis = null,
 }: {
   input: CompactInput
   card: WeeklyScorecard
   lang?: ReportLang
   /** 「상세 포함」 인쇄 — 5쪽 부록 목록의 안내 문장만 바뀐다. */
   detail: boolean
+  /** 2쪽 경쟁 위치 아래에 싣는 점수 근거 절(같은 주 비교 그룹) — 없으면 null. */
+  scoreBasis?: ReactNode
 }) {
   const en = lang === 'en'
   const { pages } = input
@@ -145,16 +149,28 @@ export default function ReportCompactPages({
             : L('같은 질문을 같은 엔진으로 물어 이름이 나온 답의 수입니다.', 'Answers that mention each brand, same questions and engines for all.')}
         </p>
         <div className="table-wrap">
-          <table className="rcp-table rcx-table">
+          <table className="rcp-table rcx-table rcx-pos">
             <thead>
               <tr>
                 <th>{L('브랜드', 'Brand')}</th>
-                <th className="r">{L('점수 · 순위', 'Score · rank')}</th>
+                <th className="c rcx-score">{L('점수 · 순위', 'Score · rank')}</th>
                 {hasDed && (
-                  <th className="rcx-wide">{L(`이름 없는 질문 ${pages.self.unnamed!.questions}`, `Unbranded (${pages.self.unnamed!.questions})`)}</th>
+                  <th className="rcx-wide">
+                    {L(`이름 없는 질문 ${pages.self.unnamed!.questions}`, `Unbranded (${pages.self.unnamed!.questions})`)}
+                    {/* 이름 없는 질문 = 모두가 받는 질문 + 맞춤 질문 — 뒤 두 칸이 이 칸을 나눈 것임을 밝힌다(2026-12-10). */}
+                    <span className="rcp-th-sub">
+                      {L(
+                        `= 모두가 받는 ${pages.groups.common!.questions} + 맞춤 ${pages.groups.dedicated!.questions}`,
+                        `= ${pages.groups.common!.questions} same for all + ${pages.groups.dedicated!.questions} tailored`,
+                      )}
+                    </span>
+                  </th>
                 )}
-                <th className="r">{compactGroupName(pages, 'common', lang)}</th>
-                {hasDed && <th className="r">{compactGroupName(pages, 'dedicated', lang)}</th>}
+                <th className="r">
+                  {hasDed && '└ '}
+                  {compactGroupName(pages, 'common', lang)}
+                </th>
+                {hasDed && <th className="r">└ {compactGroupName(pages, 'dedicated', lang)}</th>}
                 <th className="r">{L('불릴 때 순위', 'Rank when mentioned')}</th>
               </tr>
             </thead>
@@ -164,11 +180,11 @@ export default function ReportCompactPages({
                 return (
                   <tr key={b.tenantId} className={b.isSelf ? 'self' : undefined}>
                     <td>{b.brandName}</td>
-                    <td className="r num">
+                    <td className="c num rcx-score">
                       {b.score} · {placeText({ rank: b.position, tied: b.tied }, lang)}
                     </td>
                     {hasDed && (
-                      <td>
+                      <td className="rcx-wide">
                         {b.unnamed ? (
                           <span className="rcx-barcell">
                             <span className="rcx-bar">
@@ -206,6 +222,7 @@ export default function ReportCompactPages({
             `Answers = questions × ${pages.engines.length} engines.${pages.prevRun ? ' ▲▼ = change since the previous run under the same conditions.' : ''} Lower rank is earlier.`,
           )}
         </p>
+        {scoreBasis && <div className="rcx-basis">{scoreBasis}</div>}
         {input.trend.length > 1 && (
           <>
             <h3 className="rcx-h3">
@@ -238,15 +255,19 @@ export default function ReportCompactPages({
         <h2 className="rcp-h2">{compactTopicsTitle(pages, lang)}</h2>
         {!en && split.total > 0 && (
           <>
-            <p className="rcx-lede">질문을 주제로 묶어, 대신 누가 불렸는지 봅니다. 점선 칩은 먼저 쓰면 되는 빈자리입니다.</p>
+            <p className="rcx-lede">
+              질문을 주제로 묶어, 대신 누가 불렸는지 봅니다. 점선 칩은 먼저 쓰면 되는 빈자리입니다. 「공통 · 맞춤」은 두 묶음에 모두 있는 주제를
+              하나로 센 것입니다.
+            </p>
             <div className="rcx-gap">
               <div className="rcx-box">
                 <h4>불린 주제 {split.hit.length}</h4>
                 <div className="rcp-pills">
                   {split.hit.length ? (
                     split.hit.map((t) => (
-                      <span key={`${t.key}-${t.topic}`} className="rcp-pill hit">
+                      <span key={t.topic} className="rcp-pill hit">
                         {t.topic}
+                        {t.keys.length > 1 && <small className="rcx-both"> 공통 · 맞춤</small>}
                       </span>
                     ))
                   ) : (
@@ -258,8 +279,9 @@ export default function ReportCompactPages({
                     <h4 className="rcx-h4-gap">아무도 못 가진 주제 {split.open.length} — 먼저 쓰면 됨</h4>
                     <div className="rcp-pills">
                       {split.open.map((t) => (
-                        <span key={`${t.key}-${t.topic}`} className="rcp-pill open">
+                        <span key={t.topic} className="rcp-pill open">
                           {t.topic}
+                          {t.keys.length > 1 && <small className="rcx-both"> 공통 · 맞춤</small>}
                         </span>
                       ))}
                     </div>
@@ -275,14 +297,15 @@ export default function ReportCompactPages({
                       <b>
                         {t.brand} {t.topics.length}
                       </b>
-                      {hasDed && t.topics.some((x) => x.key === 'common') && (
-                        <span className="rcx-who"> · 모두가 받는 질문 쪽 {t.topics.filter((x) => x.key === 'common').length}개 포함</span>
+                      {hasDed && t.topics.some((x) => x.keys.includes('common')) && (
+                        <span className="rcx-who"> · 모두가 받는 질문 쪽 {t.topics.filter((x) => x.keys.includes('common')).length}개 포함</span>
                       )}
                     </p>
                     <div className="rcp-pills">
                       {t.topics.map((x) => (
-                        <span key={`${x.key}-${x.topic}`} className="rcp-pill">
+                        <span key={x.topic} className="rcp-pill">
                           {x.topic}
+                          {x.keys.length > 1 && <small className="rcx-both"> 공통 · 맞춤</small>}
                         </span>
                       ))}
                     </div>

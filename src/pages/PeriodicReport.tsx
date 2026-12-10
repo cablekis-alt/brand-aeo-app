@@ -933,7 +933,20 @@ export default function PeriodicReport() {
               남고 종이에는 싣지 않습니다.
             </p>
           )}
-          {compactInput && <ReportCompactPages input={compactInput} card={card} lang={reportLang} detail={detailPrint} />}
+          {compactInput && (
+            <ReportCompactPages
+              input={compactInput}
+              card={card}
+              lang={reportLang}
+              detail={detailPrint}
+              // 점수 근거(곳별 점수 · 세 지표) — 부록에서 본문 2쪽으로 옮겼다(2026-12-10 사용자 결정). 한국어 절이라 영문판에는 싣지 않는다.
+              scoreBasis={
+                !en && cohort && cohort.filter((r) => r.loaded).length > 1 ? (
+                  <CohortCompareSection rows={cohort} weekOf={card.weekOf} note={separateNote} brief />
+                ) : null
+              }
+            />
+          )}
           {/*
             부록 — 본문 다섯 쪽 뒤의 지금까지 보고서 절. 화면에는 늘 있고, 종이에는 「상세 포함」을 켤 때만(영문판은 싣지 않는다). 묶음 상자는
             display: contents라 화면 배치는 그대로다. 본문 다섯 쪽이 없으면(월간 · 비교 그룹 기록 없음) 묶지 않고 예전 보고서 그대로.
@@ -1236,7 +1249,11 @@ export default function PeriodicReport() {
             </p>
           )}
 
-          {/* 판정 주차까지의 최근 12주 — 월간에서도 그 달 마지막 주차에서 끝난다(판정과 같은 주). */}
+          {/*
+            판정 주차까지의 최근 12주 — 월간에서도 그 달 마지막 주차에서 끝난다(판정과 같은 주). 본문 다섯 쪽이 있으면 2쪽 「점수 추이」가 같은
+            값을 보이므로 부록에서는 뺀다(2026-12-10 사용자 결정).
+          */}
+          {!compactInput && (
           <section className="report-trend">
             <h3>주차별 Brand AEO Score</h3>
             <ScoreTrendChart
@@ -1245,12 +1262,15 @@ export default function PeriodicReport() {
               {...(published.history && execPosts.length > 0 ? { executions: { posts: execPosts, weeks: published.history.weeks } } : {})}
             />
           </section>
+          )}
 
           {/*
             같은 주 코호트 비교 — 그래프 아래 순위 숫자를 표로 편다(같은 저장 목록 · 같은 분모). 기록을 읽은 다른 브랜드가 없으면 뺀다
             (표는 읽은 줄만 그리므로, 저장 목록 수로 세면 이 브랜드 한 줄짜리 「비교」가 나온다).
           */}
-          {cohort && cohort.filter((r) => r.loaded).length > 1 && <CohortCompareSection rows={cohort} weekOf={card.weekOf} note={separateNote} />}
+          {!compactInput && cohort && cohort.filter((r) => r.loaded).length > 1 && (
+            <CohortCompareSection rows={cohort} weekOf={card.weekOf} note={separateNote} />
+          )}
           {!cohortLoaded && <p className="muted no-print">비교 그룹 기록을 불러오는 중…</p>}
 
           {/* 집행한 글과 인용 — 기록이 없거나 웹이면 절을 뺀다(「집행 0편」이라고 단정하지 않는다). */}
