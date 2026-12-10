@@ -179,7 +179,7 @@ try {
   ok('옮기지 않은 경쟁사는 그대로', runtime.find((t) => t.tenantId === 'pshare')?.industry === '펜션')
   const entries = planCohortTargets(pcust, runtime).entries
   ok('새 측정 계획: 옮긴 경쟁사는 함께 잰다', entries.some((e) => e.name === '가상 둘' && e.status === 'measured' && e.targetTenantId === 'ptwo' && !e.otherRegion))
-  ok('새 측정 계획: 옮기지 않은 공유 경쟁사는 업종 충돌', entries.some((e) => e.name === '공유 셋' && e.status === 'collision'))
+  ok('새 측정 계획: 옮기지 않은 공유 경쟁사는 새 업종으로 따로 잰다(별도 id · 옛 브랜드는 그대로)', entries.some((e) => e.name === '공유 셋' && e.status === 'measured' && e.separateFrom?.tenantId === 'pshare' && e.targetTenantId !== 'pshare'))
   const backups = readdirSync(path.join(dir, 'data/pcust')).filter((f) => f.startsWith('before-profile-'))
   ok('백업: 옛 오버레이 항목 · 경쟁사 목록 · 시장 범위', backups.length === 1 && ['overlay-entry.json', 'competitors.json', 'market-scope.json'].every((f) => existsSync(path.join(dir, 'data/pcust', backups[0]!, f))))
   ok('백업: 함께 옮긴 경쟁사도', readdirSync(path.join(dir, 'data/ptwo')).some((f) => f.startsWith('before-profile-')))

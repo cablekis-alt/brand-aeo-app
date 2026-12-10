@@ -521,7 +521,8 @@ async function computePlan(ctx: Context, input: ProfileInput, store: ResultStore
     if (thisWeek.length > 0) {
       notes.push(`이번 주에 이미 잰 ${thisWeek.join(', ')}의 카드는 다음 측정이 새 코호트로 바꿉니다(옛 코호트 순위도 다시 매깁니다).`);
     }
-    // 옮기지 않은 경쟁사 — 업종이 다르면 「측정 안 됨」, 지역이 다르면 옛 지역으로 재 새 순위표에 들지 않는다.
+    // 옮기지 않은 경쟁사 — 업종이 다르면 새 업종으로 따로 새로 재고(별도 id라 지난 기록과 이어지지 않음), 별도 id마저 겹치면
+    // 「측정 안 됨」, 지역이 다르면 옛 지역으로 재 새 순위표에 들지 않는다.
     // 업종 · 지역이 비면 측정 계획을 세울 수 없다(초안 정규화가 던진다) — 그 오류는 위에서 이미 알렸다.
     if (input.industry && input.region) {
       const moved = (t: TenantConfig) => ({ ...t, industry: to.industry, region: to.region, marketScope: to.marketScope });
@@ -531,6 +532,9 @@ async function computePlan(ctx: Context, input: ProfileInput, store: ResultStore
         if (e.status === 'collision') {
           const why = e.collidesWith && offered.has(e.collidesWith.tenantId) ? '옮기지 않은 경쟁사' : `${e.collidesWith?.brandName ?? '다른 브랜드'}와 id가 겹침`;
           notes.push(`${e.name}: 업종이 다른 브랜드로 잡혀 측정하지 않습니다(${why}).`);
+        } else if (e.status === 'measured' && e.separateFrom) {
+          const why = offered.has(e.separateFrom.tenantId) ? '옮기지 않은 경쟁사' : `${e.separateFrom.brandName}와 id가 겹침`;
+          notes.push(`${e.name}: 업종이 다른 브랜드로 잡혀 새 업종으로 따로 새로 잽니다(${why} · 지난 기록과 이어지지 않음).`);
         } else if (e.status === 'measured' && e.otherRegion) notes.push(`${e.name}: 다른 지역(${e.existing?.region ?? ''})으로 재 새 순위표에 들지 않습니다.`);
       }
       // 이 브랜드를 경쟁사로 재는 다른 고객 — 업종이 바뀌면 그쪽은 이 브랜드를 재지 않고(칸은 차지), 지역이 바뀌면 그쪽 순위표에서 빠진다.
@@ -540,6 +544,8 @@ async function computePlan(ctx: Context, input: ProfileInput, store: ResultStore
         for (const e of planCohortTargets(other, after).entries) {
           if (e.status === 'collision' && e.collidesWith?.tenantId === tenant.tenantId) {
             notes.push(`${other.brandName}${tp(other.brandName)} 이 브랜드를 경쟁사로 재는데, 업종이 달라져 그쪽에서는 측정하지 않습니다(함께 측정 칸은 차지).`);
+          } else if (e.status === 'measured' && e.separateFrom?.tenantId === tenant.tenantId) {
+            notes.push(`${other.brandName}${tp(other.brandName)} 이 브랜드를 경쟁사로 재는데, 업종이 달라져 그쪽에서는 그쪽 업종으로 따로 새로 잽니다(지난 기록과 이어지지 않음).`);
           } else if (e.status === 'measured' && e.targetTenantId === tenant.tenantId && e.otherRegion && tenant.region === other.region) {
             // 원래부터 다른 지역으로 재던 고객(그쪽 순위표에 원래 없음)에게는 알리지 않는다.
             notes.push(`${other.brandName}${tp(other.brandName)} 이 브랜드를 경쟁사로 재는데, 지역이 달라져 그쪽 순위표에 들지 않습니다.`);

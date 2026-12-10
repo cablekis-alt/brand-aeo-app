@@ -287,6 +287,7 @@ export default function CompetitorEditor({
       otherRegion: false,
       existingCustomer: false,
       collidesWith: null,
+      separateFrom: null,
       deleted: false,
       deletedOtherIndustry: null,
       cohortWeeks: 0,
@@ -1719,6 +1720,13 @@ function Row({
       text: '이름 겹침 · 측정 안 됨',
       tone: 'bad',
       title: `${withParticle(`${r.collidesWith.brandName}(${r.collidesWith.industry} · ${r.collidesWith.region})`)} id가 같아 함께 재지 않아요`,
+    })
+  }
+  if (r.status === 'measured' && r.separateFrom) {
+    chips.push({
+      text: '따로 잼',
+      tone: 'info',
+      title: `${withParticle(`${r.separateFrom.brandName}(${r.separateFrom.industry} · ${r.separateFrom.region})`)} id가 같아, 그 브랜드와 섞이지 않게 이 업종으로 따로 재요`,
     })
   }
   if (r.status === 'duplicate') chips.push({ text: '같은 곳 중복', tone: 'warn', title: '앞 줄과 같은 브랜드로 재요 · 한 번만 측정해요' })

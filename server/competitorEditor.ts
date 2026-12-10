@@ -7,7 +7,7 @@ import {
   updateCohortExclusions,
   type CohortExclusion,
 } from './cohortExclusionStore.js';
-import { competitorDraftId, planCohortTargets, type CompetitorPlanStatus } from './cohortPlan.js';
+import { competitorDraftId, planCohortTargets, separateCompetitorId, type CompetitorPlanStatus } from './cohortPlan.js';
 import { cohortKey } from './cohortQuestionBank.js';
 import { affectedCohortWeeks, planCohortRanks, reconcileCohortRanks, type CohortWeekKey } from './cohortRank.js';
 import { discoverBrands } from './competitorDiscovery.js';
@@ -78,6 +78,8 @@ export interface EditorCompetitorRow {
   /** 다른 고객 브랜드를 경쟁사로 잰다(그 고객의 설정으로). */
   existingCustomer: boolean;
   collidesWith: { tenantId: string; brandName: string; industry: string; region: string } | null;
+  /** id가 겹친 다른 업종 브랜드 — 그 브랜드 대신 별도 id(targetTenantId)로 따로 잰다. */
+  separateFrom: { tenantId: string; brandName: string; industry: string; region: string } | null;
   /** 지운 브랜드(툼스톤)와 id가 같다. */
   deleted: boolean;
   /** 지운 브랜드가 다른 업종이었다 — 재면 그 브랜드의 기록에 섞이므로 넣을 수 없다. */
@@ -408,6 +410,7 @@ async function describeRows(ctx: Context, competitors: CompetitorContext[]) {
         otherRegion: entry.otherRegion === true,
         existingCustomer: Boolean(entry.existing && !entry.existing.cohortOnly && ctx.customers.has(entry.existing.tenantId)),
         collidesWith: entry.collidesWith ?? null,
+        separateFrom: entry.separateFrom ?? null,
         deleted,
         deletedOtherIndustry: otherIndustry ? { brandName: otherIndustry.brandName, industry: otherIndustry.industry } : null,
         cohortWeeks: inCohort.length,
@@ -517,7 +520,9 @@ async function suggestionsFor(ctx: Context, rows: EditorCompetitorRow[], past: E
   for (const p of past) {
     // 다시 넣었을 때 같은 id가 나와야 기록이 이어진다. 홈페이지로 만든 id(도메인 첫 마디)인데 그 주소를 모르면
     // 이름으로 새로 잰다 — 그때는 이어진다고 말하지 않는다.
-    const continues = competitorDraftId(ctx.tenant, { name: p.brandName, aliases: p.aliases, domains: p.domains }) === p.tenantId;
+    // 다른 업종 브랜드와 id가 겹쳐 따로 잰 곳은 별도 id(separateCompetitorId)로 이어진다.
+    const draftId = competitorDraftId(ctx.tenant, { name: p.brandName, aliases: p.aliases, domains: p.domains });
+    const continues = draftId === p.tenantId || separateCompetitorId(draftId, ctx.tenant) === p.tenantId;
     add({
       name: p.brandName,
       aliases: p.aliases,

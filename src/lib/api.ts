@@ -1840,6 +1840,8 @@ export interface EditorCompetitorRow {
   otherRegion: boolean
   existingCustomer: boolean
   collidesWith: { tenantId: string; brandName: string; industry: string; region: string } | null
+  /** id가 겹친 다른 업종 브랜드 — 그 브랜드 대신 별도 id(targetTenantId)로 따로 잰다. */
+  separateFrom: { tenantId: string; brandName: string; industry: string; region: string } | null
   deleted: boolean
   deletedOtherIndustry: { brandName: string; industry: string } | null
   cohortWeeks: number

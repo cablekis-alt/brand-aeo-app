@@ -28,6 +28,14 @@ export function competitorDraftId(tenant: TenantConfig, competitor: CompetitorCo
   return baseId && tenant.questionLanguage === 'en' ? `${baseId}-en` : baseId;
 }
 
+/**
+ * 경쟁사 초안 ID가 업종(또는 질문 언어)이 다른 기존 브랜드와 겹칠 때 쓰는 별도 ID. 고객의 업종 · 질문 언어로
+ * 정해져 매주 같다 — kt HCN(케이블방송)의 경쟁사 LG헬로비전이 통신 코호트의 lghellovision과 겹쳐 측정에서 빠졌다(2026-12-10).
+ */
+export function separateCompetitorId(baseId: string, tenant: TenantConfig): string {
+  return `${baseId}-x${slugFromName(`${tenant.industry}|${tenant.questionLanguage ?? 'ko'}`).slice('comp-'.length)}`;
+}
+
 function cohortOnlyDraft(tenant: TenantConfig, competitor: CompetitorContext, id: string): TenantConfig {
   const domain = competitor.domains?.[0];
   return normalizeTenantDraft({
@@ -59,7 +67,8 @@ function cohortOnlyDraft(tenant: TenantConfig, competitor: CompetitorContext, id
  *
  * - measured: 함께 잰다.
  * - waiting: 앞에서 MAX_AUTO_COHORT칸이 찼다. 재지 않는다.
- * - collision: ID가 다른 업종·언어의 브랜드와 겹쳐 재지 않는다. **칸은 차지한다**(아래 순서 참고).
+ * - collision: ID가 다른 업종·언어의 브랜드와 겹치고, 별도 ID(separateCompetitorId)마저 다른 업종 브랜드와 겹쳐
+ *   재지 않는다. **칸은 차지한다**(아래 순서 참고). 별도 ID가 비어 있거나 같은 업종이면 measured + separateFrom.
  * - duplicate: 앞 줄과 같은 대상으로 잰다. 슬롯을 자르기 전에 걸러지면 칸을 차지하지 않고,
  *   자른 뒤(도메인으로 같은 기존 브랜드에 이어질 때) 걸러지면 칸을 차지한다 — takesSlot으로 구분한다.
  * - unnamed: 이름이 비어 건너뛴다.
@@ -81,6 +90,8 @@ export interface CompetitorPlanEntry {
   existing?: { tenantId: string; brandName: string; region: string; cohortOnly: boolean };
   /** 다른 지역의 기존 브랜드로 잰다 — 그 카드는 이 코호트 순위표에 들어오지 않는다. */
   otherRegion?: boolean;
+  /** ID가 겹친 다른 업종·언어 브랜드 — 그 브랜드 대신 별도 ID(targetTenantId)로 따로 잰다. measured일 때만. */
+  separateFrom?: { tenantId: string; brandName: string; industry: string; region: string };
   /** collision일 때 겹친 브랜드. */
   collidesWith?: { tenantId: string; brandName: string; industry: string; region: string };
 }
@@ -110,7 +121,7 @@ export interface CohortPlan {
  */
 export function planCohortTargets(tenant: TenantConfig, runtime: TenantConfig[]): CohortPlan {
   const entries: CompetitorPlanEntry[] = [];
-  const drafts: { entry: CompetitorPlanEntry; draft: TenantConfig }[] = [];
+  const drafts: { entry: CompetitorPlanEntry; draft: TenantConfig; competitor: CompetitorContext }[] = [];
   const draftIds = new Set<string>([tenant.tenantId]);
   tenant.competitors.forEach((competitor, index) => {
     if (!competitor.name) {
@@ -122,7 +133,7 @@ export function planCohortTargets(tenant: TenantConfig, runtime: TenantConfig[])
     entries.push(entry);
     if (!id || draftIds.has(id)) return;
     draftIds.add(id);
-    drafts.push({ entry, draft: cohortOnlyDraft(tenant, competitor, id) });
+    drafts.push({ entry, draft: cohortOnlyDraft(tenant, competitor, id), competitor });
   });
 
   const existingById = new Map(runtime.map((item) => [item.tenantId, item]));
@@ -141,27 +152,35 @@ export function planCohortTargets(tenant: TenantConfig, runtime: TenantConfig[])
   }
   const targets: TenantConfig[] = [];
   const seen = new Set<string>([tenant.tenantId]);
-  drafts.forEach(({ entry, draft }, i) => {
+  const brief = (t: TenantConfig) => ({ tenantId: t.tenantId, brandName: t.brandName, industry: t.industry, region: t.region });
+  drafts.forEach(({ entry, draft: baseDraft, competitor }, i) => {
     if (i >= MAX_AUTO_COHORT) {
       entry.status = 'waiting';
       return;
     }
     entry.takesSlot = true;
+    let draft = baseDraft;
     const domain = draft.ownedDomains[0]?.toLowerCase();
-    const existing =
+    let existing =
       (domain ? (sameCohortByDomain.get(domain) ?? sameIndustryByDomain.get(domain)) : undefined) ??
       existingById.get(draft.tenantId);
-    // ID만 같은 다른 업종(또는 다른 질문 언어) 브랜드는 재측정하지 않는다. 같은 ID로 새로 만들어도 그 브랜드의
-    // 데이터 폴더에 섞이므로 건너뛴다(측정할 때 selectCohortTargets가 알린다).
+    // ID만 같은 다른 업종(또는 다른 질문 언어) 브랜드는 재측정하지 않는다 — 같은 ID로 재면 그 브랜드의 데이터 폴더에 섞인다.
+    // 대신 업종을 붙인 별도 ID로 따로 잰다. 다음 측정부터는 그 별도 브랜드를 홈페이지(같은 업종)로 다시 찾는다.
     if (existing && !sameIndustry(existing)) {
-      entry.status = 'collision';
-      entry.collidesWith = {
-        tenantId: existing.tenantId,
-        brandName: existing.brandName,
-        industry: existing.industry,
-        region: existing.region,
-      };
-      return;
+      const separateId = separateCompetitorId(draft.tenantId, tenant);
+      const separate = existingById.get(separateId);
+      if (separate && !sameIndustry(separate)) {
+        entry.status = 'collision';
+        entry.collidesWith = brief(existing);
+        return;
+      }
+      entry.separateFrom = brief(existing);
+      existing = separate;
+      draft = cohortOnlyDraft(tenant, competitor, separateId);
+    } else if (existing && existing.tenantId === separateCompetitorId(draft.tenantId, tenant)) {
+      // 지난번에 따로 만든 브랜드를 홈페이지로 다시 찾았다 — 겹친 브랜드가 아직 있으면 화면에 그대로 알린다.
+      const byId = existingById.get(draft.tenantId);
+      if (byId && !sameIndustry(byId)) entry.separateFrom = brief(byId);
     }
     const targetId = existing?.tenantId ?? draft.tenantId;
     if (seen.has(targetId)) return;

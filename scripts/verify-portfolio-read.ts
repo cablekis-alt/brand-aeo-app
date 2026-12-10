@@ -158,7 +158,7 @@ try {
     },
   })
   const tenants: TenantConfig[] = [
-    // c1 경쟁사: comp1(잰다) · comp1의 다른 주소(같은 브랜드로 이어져 칸만 차지) · other(다른 업종 ID와 겹침)
+    // c1 경쟁사: comp1(잰다) · comp1의 다른 주소(같은 브랜드로 이어져 칸만 차지) · other(다른 업종 ID와 겹쳐 별도 id로 따로 잰다)
     tenant({
       tenantId: 'c1',
       competitors: [
@@ -189,9 +189,9 @@ try {
     'c1: 조건 차이를 바뀜 · 기록 없음으로 나눈다',
     same(c1.changeDims, { changed: ['수집 엔진'], unknown: ['판정 모델'] }) && c1.delta === null && c1.changeReason === '수집 엔진 바뀜 · 판정 모델 기록 없음',
   )
-  ok('c1: 경쟁사 계획 — 1곳 측정 · 칸만 차지 2(그중 ID 겹침 1)', same(c1.competitorPlan, { measured: 1, cap: 5, waiting: 0, blocked: 2, collision: 1 }))
+  ok('c1: 경쟁사 계획 — 2곳 측정(ID 겹친 곳은 별도 id로) · 칸만 차지 1 · 겹침 0', same(c1.competitorPlan, { measured: 2, cap: 5, waiting: 0, blocked: 1, collision: 0 }))
   const chips = rowChips(c1).map((c) => c.text)
-  ok('c1 칩: ID 겹침 1곳 · 중복 1곳', chips.includes('ID 겹침 1곳 · 측정 안 됨') && chips.includes('중복 1곳 · 칸만 차지'))
+  ok('c1 칩: 중복 1곳만(ID 겹침 칩 없음)', !chips.some((c) => c.startsWith('ID 겹침')) && chips.includes('중복 1곳 · 칸만 차지'))
   const c2 = row('c2')
   ok('c2: 이번 주 · 같은 질문지 → done, 0주, +5', c2.status === 'done' && c2.ageWeeks === 0 && c2.delta === 5 && c2.changeDims === null)
   ok('c2: 경쟁사 7곳 중 2곳 대기 · 겹침 0', c2.competitorPlan?.waiting === 2 && c2.competitorPlan.collision === 0)
