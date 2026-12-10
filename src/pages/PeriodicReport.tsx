@@ -933,6 +933,19 @@ export default function PeriodicReport() {
               남고 종이에는 싣지 않습니다.
             </p>
           )}
+          {/*
+            본문 다섯 쪽이 있으면 예전 표지 · 숫자 칸은 싣지 않는다 — 같은 결론 · 숫자가 1 · 2쪽에 있다(2026-12-10 사용자 결정, 화면에서도 뺌).
+            운영자 점검 상자와 측정 조건 줄(모델 id)만 본문 앞에 둔다 — 인쇄 전에 믿어도 되는지 먼저 본다. 둘 다 화면 전용.
+          */}
+          {compactInput && (
+            <>
+              <p className="hint no-print">
+                수집 엔진 {measureConditionText(card).collect} · 판정 엔진 {measureConditionText(card).judge} · 반복 {measureConditionText(card).repeats}
+                {card.questionBankVersion ? ` · 질문지 ${card.questionBankVersion}` : ''}
+              </p>
+              <TrustChecksBox checks={checks} error={cohortLoaded?.error ?? null} />
+            </>
+          )}
           {compactInput && (
             <ReportCompactPages
               input={compactInput}
@@ -966,7 +979,8 @@ export default function PeriodicReport() {
               prevBankVersion={history.filter((h) => h.weekOf < card.weekOf).at(-1)?.questionBankVersion ?? null}
             />
           )}
-          {/* 앞 다섯 쪽이 있으면 예전 표지 · 숫자 칸은 화면에만 둔다 — 종이에는 같은 결론 · 숫자가 앞 쪽에 있다. */}
+          {/* 앞 다섯 쪽이 있으면 예전 표지 · 숫자 칸은 싣지 않는다(위 주석). 비교 그룹 쪽만 있는 경우엔 화면에만 둔다. */}
+          {!compactInput && (
           <section className={`report-cover sev-${report.verdict.tone}${cohortPages ? ' no-print' : ''}`}>
             <p className="report-cover-eyebrow">
               {card.brandName} · {weekLabel(card.weekOf)} · {card.industry} · {card.region}
@@ -1005,15 +1019,17 @@ export default function PeriodicReport() {
             </dl>
             {report.variabilityNote && <p className="hint">※ {report.variabilityNote}</p>}
           </section>
+          )}
 
-          {/* 운영자 점검 — 결론 바로 아래, 화면에서만. 숫자를 읽기 전에 믿어도 되는지 먼저 본다. */}
-          <TrustChecksBox checks={checks} error={cohortLoaded?.error ?? null} />
+          {/* 운영자 점검 — 결론 바로 아래, 화면에서만. 숫자를 읽기 전에 믿어도 되는지 먼저 본다. 본문 다섯 쪽이 있으면 그 앞에 있다. */}
+          {!compactInput && <TrustChecksBox checks={checks} error={cohortLoaded?.error ?? null} />}
 
           {/*
             증감은 **견줄 수 있을 때만** 보여 준다. 측정 조건(수집 엔진 · 판정 · 모델 · 질문지 · 반복)이 바뀐 주끼리 빼면
             그 차이는 브랜드가 아니라 측정 방식이 만든 것이다 — 앱 전체 규칙(comparability.ts)을 표지 · 지표별 진단과 함께 쓴다.
             Site 점수는 엔진과 무관하게 페이지를 읽은 값이라 같은 주소 · 같은 수집 방식인지만 본다(siteComparable).
           */}
+          {!compactInput && (
           <section className={`report-tiles${cohortPages ? ' no-print' : ''}`}>
             <article>
               <p className="tile-label">Brand AEO Score{period === 'month' && ' 월 평균'}</p>
@@ -1206,6 +1222,7 @@ export default function PeriodicReport() {
               })()}
             </article>
           </section>
+          )}
           {/*
             증감을 적지 않은 이유 · 떨어진 비교는 종이에도 싣는다 — 표지 · 숫자 칸 · 지표별 진단이 같은 판정을 쓰므로 이제 같은 문서
             안에서 어긋나지 않는다. 빼면 PDF에서 증감이 이유 없이 사라진다.
