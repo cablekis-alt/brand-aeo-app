@@ -11,6 +11,7 @@ import {
   TrustChecksBox,
 } from '../components/ReportReviewSections'
 import ReportCohortPages from '../components/ReportCohortPages'
+import ReportCompactPages from '../components/ReportCompactPages'
 import ReportSearchAi from '../components/ReportSearchAi'
 import ScoreTrendChart from '../components/ScoreTrendChart'
 import WeekPicker from '../components/WeekPicker'
@@ -59,6 +60,7 @@ import { useScorecards } from '../lib/useScorecards'
 import { useWeekSelection } from '../lib/useWeekSelection'
 import { useWeeklyData } from '../lib/useWeeklyData'
 import { buildCohortPages, reportWeekLabel, type PrevInput, type ReportLang } from '../lib/reportCohortPages'
+import type { CompactInput } from '../lib/reportCompact'
 import { buildPeriodicReport, PRIORITY_LABEL, scoreBreakdown, STATUS_LABEL, weightTagText, type ScorePartKey } from '../lib/b9-report'
 import { citationDetail, citationsReady, mentionDetail, pct1, reportTileCounts, roundedPoints } from '../lib/reportTiles'
 import type { EeatAnalysis } from '../prompts/b6-eeat'
@@ -173,6 +175,8 @@ export default function PeriodicReport() {
   const [period, setPeriod] = useState<'week' | 'month'>('week')
   // 보고서 언어 — 영문판은 앞 다섯 쪽만 영어로 찍는다(2026-12-09 결정). 앞 다섯 쪽이 없으면(월간 · 비교 그룹 없음) 한국어뿐이다.
   const [langChoice, setLangChoice] = useState<ReportLang>('ko')
+  // 「상세 포함」 인쇄 — 켜면 본문 다섯 쪽 뒤에 부록(지금까지의 보고서 절)을 붙인다. 기본은 꺼짐(2026-12-10 압축판).
+  const [detailPrint, setDetailPrint] = useState(false)
   const months = useMemo(() => {
     const set = new Set<string>()
     for (const h of history) {
@@ -683,6 +687,42 @@ export default function PeriodicReport() {
     [card, evidence],
   )
 
+  /*
+   * 본문 다섯 쪽(압축판) 입력 — 위에서 이미 읽고 센 값을 고르기만 한다. 앞 다섯 쪽 데이터(cohortPages)가 있을 때만 쓴다.
+   */
+  const compactInput: CompactInput | null = (() => {
+    if (!cohortPages || !card || !report) return null
+    const same = new Set(comparableRun(history, card.weekOf).map((h) => h.weekOf))
+    const upto = history.filter((h) => h.weekOf <= card.weekOf).slice(-8)
+    return {
+      pages: cohortPages,
+      score: {
+        value: card.aeoScore.current,
+        delta: comparison?.comparable && prevCard ? Math.round((card.aeoScore.current - prevCard.aeoScore.current) * 10) / 10 : null,
+        average: recent?.average ?? null,
+        runs: recent?.runs.length ?? 0,
+      },
+      contradicted: self?.contradicted ?? [],
+      hallucinations: report.risks.length,
+      factsReviewed: Boolean(factsReviewedAt),
+      sources: unnamedTop,
+      citations: topCitations ? { total: topCitations.total, owned: topCitations.owned } : null,
+      posts: execution
+        ? {
+            tiers: execution.decided.map((r) => r.summary.tier),
+            repeated: execution.repeated.map((r) => ({
+              title: r.post.articleTitle ?? r.post.articleId,
+              url: r.post.url,
+              citedWeeks: r.summary.citedWeeks,
+              measuredAfter: r.summary.measuredAfter,
+              firstCitedDays: r.summary.firstCitedDays,
+            })),
+          }
+        : null,
+      trend: upto.map((h) => ({ weekOf: h.weekOf, score: h.aeoScore.current, same: same.has(h.weekOf) })),
+    }
+  })()
+
   /** 그 달 안에서 측정 조건이 바뀐 곳(앱 전체 규칙) — 바뀌었으면 월 평균을 한 값처럼 읽으면 안 된다. 화면은 값까지, 종이는 조건 이름만. */
   const monthConditionBreaks = useMemo(() => {
     const out: { full: string; plain: string }[] = []
@@ -811,6 +851,11 @@ export default function PeriodicReport() {
                 ))}
               </div>
             )}
+            {compactInput && !en && (
+              <label className="check-inline" title="켜면 본문 다섯 쪽 뒤에 부록(읽는 법 · 점수 풀이 · 지표별 진단 · 전체 표 · Site AEO 등)을 붙여 인쇄합니다">
+                <input type="checkbox" checked={detailPrint} onChange={(e) => setDetailPrint(e.target.checked)} /> 상세 포함
+              </label>
+            )}
             <button
               type="button"
               className="btn"
@@ -884,15 +929,27 @@ export default function PeriodicReport() {
           */}
           {en && (
             <p className="hint no-print report-lang-note">
-              영문판은 앞 다섯 쪽(표지 · 한눈에 · 읽는 법 · 공통 질문 · 전용 질문)만 영어로 인쇄합니다. 그 아래 한국어 본문은 화면에만 남고 종이에는
-              싣지 않습니다.
+              영문판은 본문 다섯 쪽(요약 · 경쟁 위치 · 놓친 질문 · 출처와 우리 글 · 틀린 답)만 영어로 인쇄합니다. 그 아래 한국어 부록은 화면에만
+              남고 종이에는 싣지 않습니다.
             </p>
+          )}
+          {compactInput && <ReportCompactPages input={compactInput} card={card} lang={reportLang} detail={detailPrint} />}
+          {/*
+            부록 — 본문 다섯 쪽 뒤의 지금까지 보고서 절. 화면에는 늘 있고, 종이에는 「상세 포함」을 켤 때만(영문판은 싣지 않는다). 묶음 상자는
+            display: contents라 화면 배치는 그대로다. 본문 다섯 쪽이 없으면(월간 · 비교 그룹 기록 없음) 묶지 않고 예전 보고서 그대로.
+          */}
+          <div className={compactInput ? `report-appendix${detailPrint ? '' : ' detail-off'}` : 'report-plain'}>
+          {compactInput && (
+            <h2 className="report-appendix-head">
+              부록 — 상세<span className="muted no-print"> · 「상세 포함」을 켜고 인쇄하면 종이에 붙습니다</span>
+            </h2>
           )}
           {cohortPages && (
             <ReportCohortPages
               pages={cohortPages}
               card={card}
               lang={reportLang}
+              appendix={Boolean(compactInput)}
               prevBankVersion={history.filter((h) => h.weekOf < card.weekOf).at(-1)?.questionBankVersion ?? null}
             />
           )}
@@ -1516,6 +1573,7 @@ export default function PeriodicReport() {
             개선제안은 측정 지표의 강약을 규칙으로 매핑한 가이드입니다. 실제 반영 효과는 다음 측정에서 확인하세요.
             <span className="no-print"> 점수·수치는 리포트 단계에서 재계산하지 않습니다.</span>
           </p>
+          </div>
         </div>
       )}
     </>

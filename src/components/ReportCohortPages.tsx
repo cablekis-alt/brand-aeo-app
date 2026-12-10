@@ -375,11 +375,14 @@ export default function ReportCohortPages({
   card,
   prevBankVersion,
   lang = 'ko',
+  appendix = false,
 }: {
   pages: CohortPages
   card: WeeklyScorecard
   prevBankVersion: string | null
   lang?: ReportLang
+  /** 부록으로 쓸 때 — 표지 · 한눈에는 본문 다섯 쪽(ReportCompactPages)이 대신해 빼고, 읽는 법 · 묶음 쪽만 싣는다. */
+  appendix?: boolean
 }) {
   const t = L[lang]
   const en = lang === 'en'
@@ -403,8 +406,9 @@ export default function ReportCohortPages({
     return en ? `${k} brands` : `${k}곳`
   }
   return (
-    <div className="rcp" lang={lang}>
+    <div className={appendix ? 'rcp rcp-appendix' : 'rcp'} lang={lang}>
       {/* 1쪽 · 표지 */}
+      {!appendix && (
       <section className="rcp-page rcp-cover">
         <div className="rcp-band">
           <p className="rcp-band-eyebrow">
@@ -464,8 +468,10 @@ export default function ReportCohortPages({
           <span>{t.source}</span>
         </p>
       </section>
+      )}
 
       {/* 2쪽 · 한눈에 */}
+      {!appendix && (
       <section className="rcp-page">
         <p className="rcp-eyebrow">{t.glance}</p>
         <h2 className="rcp-h2">{summary.title}</h2>
@@ -550,6 +556,7 @@ export default function ReportCohortPages({
           ))}
         </div>
       </section>
+      )}
 
       {/* 3쪽 · 읽는 법 */}
       <section className="rcp-page">
