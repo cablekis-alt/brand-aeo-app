@@ -24,6 +24,7 @@ import QuestionWinLoss from './pages/QuestionWinLoss'
 import QuestionOpportunity from './pages/QuestionOpportunity'
 import ContentLibrary from './pages/ContentLibrary'
 import GapActions from './pages/GapActions'
+import WriteArticles from './pages/WriteArticles'
 import GapAnalysis from './pages/GapAnalysis'
 import Ranking from './pages/Ranking'
 import SentimentDashboard from './pages/SentimentDashboard'
@@ -42,6 +43,7 @@ export default function App() {
             <Route path="diagnosis" element={<BrandDiagnosis />} />
             <Route path="question-winloss" element={<QuestionWinLoss />} />
             <Route path="gap-analysis" element={<GapAnalysis />} />
+            <Route path="write" element={<WriteArticles />} />
             <Route path="gap-actions" element={<GapActions />} />
             <Route path="content-library" element={<ContentLibrary />} />
             <Route path="publish-status" element={<PublishStatus />} />

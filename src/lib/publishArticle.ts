@@ -1,7 +1,8 @@
 import type { StoredDraft, TenantSummary } from './api'
 import { renderEvidenceMarkdown } from './answerEvidence'
 import { exportPhotoPicks, withPhotos, withPhotosFromSource, type AppliedPhoto, type PhotoSlotDrops } from './articlePhotos'
-import { publishMarkdownOf } from './draftGaps'
+import { publishMarkdownOf, workMarkdownOf } from './draftGaps'
+import { editingMarkdown } from './markdownFile'
 import type { PublishSettings } from './publishSettings'
 
 /**
@@ -107,9 +108,16 @@ export function publishArticleOf(stored: StoredDraft, ctx: ArticleContext): stri
   return publishArticleParts(stored, ctx).markdown
 }
 
-/** 발행본과 거기에 실제로 들어간 홈페이지 사진 — .html의 JSON-LD image · og:image와 「사진 N장 받기」가 함께 쓴다. */
-export function publishArticleParts(stored: StoredDraft, ctx: ArticleContext): { markdown: string; photos: AppliedPhoto[] } {
-  const body = publishMarkdownOf(stored)
+/**
+ * 발행본과 거기에 실제로 들어간 홈페이지 사진 — .html의 JSON-LD image · og:image와 「사진 N장 받기」가 함께 쓴다.
+ * keepGaps면 PC에서 고칠 원고(빈칸 자리를 「[확인 필요: …]」로 남김 — markdownFile.ts editingMarkdown)로 만든다. 없으면 예전과 같다.
+ */
+export function publishArticleParts(
+  stored: StoredDraft,
+  ctx: ArticleContext,
+  opts: { keepGaps?: boolean } = {},
+): { markdown: string; photos: AppliedPhoto[] } {
+  const body = opts.keepGaps ? editingMarkdown(workMarkdownOf(stored)) : publishMarkdownOf(stored)
   const evidence = renderEvidenceMarkdown(stored.evidence)
   // 글 끝은 사진을 넣기 전 본문으로 센다 — 브랜드 사이트의 사진 주소가 「본문에 이미 공식 사이트 링크가 있다」로 잡히지 않게.
   const tail = articleTailMarkdown(`${body}\n${evidence}`, ctx)

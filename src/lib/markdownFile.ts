@@ -428,6 +428,26 @@ export function stripGapNotes(markdown: string): string {
     .trimEnd()
 }
 
+/**
+ * PC에서 고칠 원고(글 만들기 「PC로 내보내기」 — src/lib/articleExport.ts) — 작업용 원고에서 「이 글이 쓴 사실」을 빼고, 남은 빈칸 줄을
+ * 그 자리의 「[확인 필요: …]」 표시로 바꾼다. 발행용처럼 빈칸 자리를 지우면 PC에서 어디를 채울지 잃는다.
+ */
+export function editingMarkdown(workMarkdown: string): string {
+  return (
+    withoutUsedFacts(workMarkdown.split('\n'))
+      .map((line) => {
+        const t = line.trimStart()
+        if (!t.startsWith(GAP_LINE)) return line
+        // 「아래 검증 기록 참고」는 앱 화면의 기록이다 — 내보낸 파일에는 없으니 그 말은 뺀다.
+        const need = t.slice(GAP_LINE.length).replace(/\s*—\s*아래 검증 기록 참고\s*$/, '').trim()
+        return `**[확인 필요: ${need}]**`
+      })
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trimEnd() + '\n'
+  )
+}
+
 /** 발행용으로 내보낼 때 덜어낼 빈칸이 몇 줄인지 — 버튼 옆에 알린다. */
 export function countGapNotes(markdown: string): number {
   return gapNoteLines(markdown).length

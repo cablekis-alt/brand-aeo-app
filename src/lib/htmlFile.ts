@@ -204,11 +204,13 @@ export interface PublishHtmlInput {
    * 없으면 출력이 예전과 한 글자도 같다(글 카드 · 작성자 묶음의 .html은 올라갈 주소를 모른다).
    */
   canonicalUrl?: string
+  /** PC에서 고칠 원고 — 남은 빈칸을 「[확인 필요: …]」로 남긴다(글 만들기 내보내기). 없으면 예전과 같다. */
+  keepGaps?: boolean
 }
 
 /** 완성된 HTML 문서. 본문은 <article>(발행본 — 글 끝 포함), <head>에 메타와 JSON-LD(Article + Organization). */
-export function buildPublishHtml({ stored, brand, facts, settings, canonicalUrl }: PublishHtmlInput): string {
-  const { markdown: md, photos } = publishArticleParts(stored, { brand, settings })
+export function buildPublishHtml({ stored, brand, facts, settings, canonicalUrl, keepGaps }: PublishHtmlInput): string {
+  const { markdown: md, photos } = publishArticleParts(stored, { brand, settings }, keepGaps ? { keepGaps } : {})
   // 실제로 글에 들어간 사진만 — 같은 사진을 두 자리에 썼으면 한 번. 공공 사진은 출처 · 이용 허락과 함께 ImageObject로(본문 figcaption의
   // 출처 줄과 같은 내용), 홈페이지 사진은 지금처럼 주소 글자로. 자사 화면은 넣지 않는다 — 앱 주소는 공개된 절대 주소가 아니다(본문의
   // 그림은 내보낼 때 src/lib/screenExport.ts가 문서 안에 넣는다). 앱이 그린 지도도 같다(앱 주소 — 출처 줄은 본문 figcaption에 있다).
