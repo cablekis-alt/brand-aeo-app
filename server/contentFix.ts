@@ -13,7 +13,7 @@ import { queueTenantWrite, writeJsonAtomic } from './tenantWriteQueue.js';
  *   · 제목과 첫 문장(1~2문장)만 고친다. 본문은 다시 쓰지 않는다.
  *   · 수정안은 테넌트 파일 하나(content-fixes.json)에 글 키별로 저장한다 — 다시 열면 그대로, 「다시 만들기」(force)면 덮어쓴다.
  *   · 정적 HTML로 글을 읽지 못하면 수정안을 만들지 않는다 — 원문 없이 쓰면 지어낸 문장이 섞인다.
- *   · 「고쳤어요」 기록 · 효과 판정은 넣지 않는다(4단계 되먹임에서).
+ *   · 「고쳤어요」(applied)도 같은 파일에 글 키별로 둔다(4단계, 올린 글 원장의 「고쳤어요」와는 따로). 수정안 없이 손으로 고친 글도 기록한다.
  * 데스크톱 · 로컬 전용(Vercel 함수 12/12).
  */
 export interface StoredContentFix {
@@ -28,8 +28,22 @@ export interface StoredContentFix {
   fix: NameFirstFix;
   /** 서버 검사가 찾은 것 — 지금 글 · 등록된 사실에 없는 숫자, 과장 표현, 첫 문장에 이름 없음. 고치지 않고 알린다. */
   notes: string[];
+  applied?: AppliedContentFix;
 }
-type FixMap = Record<string, StoredContentFix>;
+/** 「고쳤어요」 — 누른 때와 그때 카드의 질문(효과는 이 질문들로만 센다). */
+export interface AppliedContentFix {
+  at: string;
+  questions: string[];
+}
+/** 수정안 없이 「고쳤어요」만 누른 글. */
+export interface AppliedOnlyContentFix {
+  key: string;
+  url: string;
+  applied: AppliedContentFix;
+}
+export type ContentFixEntry = StoredContentFix | AppliedOnlyContentFix;
+export const hasFixDraft = (e: ContentFixEntry): e is StoredContentFix => 'fix' in e;
+type FixMap = Record<string, ContentFixEntry>;
 
 /** 사람이 고칠 수 없는 이유(글을 못 읽음 등) — 라우트가 422로 그 문장을 그대로 보낸다. */
 export class ContentFixUnreadableError extends Error {}
@@ -151,8 +165,41 @@ export async function generateContentFix(
   // 두 카드를 잇달아 누르면 읽고-고치고-쓰기가 겹친다 — 테넌트 쓰기 줄에 세워 앞 수정안을 덮지 않게.
   await queueTenantWrite(tenantId, async () => {
     const map = await readContentFixes(tenantId);
-    map[input.key] = stored;
+    // 다시 만들어도 「고쳤어요」 기록은 남긴다.
+    const applied = map[input.key]?.applied;
+    map[input.key] = applied ? { ...stored, applied } : stored;
     await writeJsonAtomic(filePathFor(tenantId), map);
   });
   return stored;
+}
+
+/**
+ * 「고쳤어요」 기록 · 되돌리기. 수정안이 있는 글이면 거기에 붙이고, 없으면 기록만 남긴다. 되돌리면 기록만 지운다(수정안은 둔다).
+ * 돌려주는 값은 그 글의 항목 — 기록만 있던 글을 되돌리면 null.
+ */
+export async function setContentFixApplied(
+  tenantId: string,
+  input: { key: string; url: string; questions: string[] },
+  applied: boolean,
+  now = new Date(),
+): Promise<ContentFixEntry | null> {
+  return queueTenantWrite(tenantId, async () => {
+    const map = await readContentFixes(tenantId);
+    const entry = map[input.key];
+    let next: ContentFixEntry | null;
+    if (applied) {
+      const record: AppliedContentFix = { at: now.toISOString(), questions: input.questions };
+      next = entry ? { ...entry, applied: record } : { key: input.key, url: input.url, applied: record };
+    } else if (entry && hasFixDraft(entry)) {
+      const rest: StoredContentFix = { ...entry };
+      delete rest.applied;
+      next = rest;
+    } else {
+      next = null;
+    }
+    if (next) map[input.key] = next;
+    else delete map[input.key];
+    await writeJsonAtomic(filePathFor(tenantId), map);
+    return next;
+  });
 }

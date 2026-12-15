@@ -203,7 +203,8 @@ import { getRunHistory, MAX_RUN_WEEKS } from './runHistory.js';
 import { previousRunAnswers } from './previousRun.js';
 import { questionOpportunity } from './questionOpportunity.js';
 import { briefHintsFor, orderByHints, type BriefHint } from '../src/lib/briefHints.js';
-import { ContentFixUnreadableError, generateContentFix, readContentFixes } from './contentFix.js';
+import { ContentFixUnreadableError, generateContentFix, hasFixDraft, readContentFixes, setContentFixApplied } from './contentFix.js';
+import { contentFixEffects } from './contentFixEffect.js';
 import { addExternalPost, ExternalPostsError, getExternalHistory, listExternalPosts, readOtherLedgers, updateExternalPost } from './externalPosts.js';
 import {
   addPublishedPost,
@@ -2852,7 +2853,7 @@ app.post('/api/content-fix/:tenantId', async (req, res) => {
   try {
     if (req.query.force !== '1') {
       const existing = (await readContentFixes(tenant.tenantId))[key];
-      if (existing) {
+      if (existing && hasFixDraft(existing)) {
         res.json({ ...existing, reused: true });
         return;
       }
@@ -2877,6 +2878,44 @@ app.post('/api/content-fix/:tenantId', async (req, res) => {
       return;
     }
     console.error(`[content-fix] ${tenant.tenantId}:`, err);
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// 「고쳤어요」 기록 · 되돌리기(server/contentFix.ts setContentFixApplied) — body { key, url, questions, applied }. 돌려주는 값은 그 글 항목(없어지면 null).
+app.patch('/api/content-fix/:tenantId', async (req, res) => {
+  const tenant = await findTenant(req.params.tenantId);
+  if (!tenant) {
+    res.status(404).json({ error: `tenant not found: ${req.params.tenantId}` });
+    return;
+  }
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  const key = typeof b.key === 'string' ? b.key.trim() : '';
+  const url = typeof b.url === 'string' ? b.url.trim() : '';
+  const questions = Array.isArray(b.questions) ? b.questions.filter((q): q is string => typeof q === 'string' && q.trim() !== '') : [];
+  if (!key || !/^https?:\/\//i.test(url) || typeof b.applied !== 'boolean' || (b.applied && questions.length === 0)) {
+    res.status(400).json({ error: 'key, url(http · https), applied(true · false)가 필요하고, 기록할 때는 questions도 필요합니다.' });
+    return;
+  }
+  try {
+    res.json({ entry: await setContentFixApplied(tenant.tenantId, { key, url, questions }, b.applied) });
+  } catch (err) {
+    console.error(`[content-fix] ${tenant.tenantId}:`, err);
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// 「고쳤어요」 누른 글의 효과(server/contentFixEffect.ts) — 고친 날 앞뒤 측정을 그 글의 질문들로만. Express 전용(웹은 404 → 화면이 숨긴다).
+app.get('/api/content-fix-effect/:tenantId', async (req, res) => {
+  const tenant = await findTenant(req.params.tenantId);
+  if (!tenant) {
+    res.status(404).json({ error: `tenant not found: ${req.params.tenantId}` });
+    return;
+  }
+  try {
+    res.json(await contentFixEffects(store, tenant.tenantId));
+  } catch (err) {
+    console.error(`[content-fix-effect] ${tenant.tenantId}:`, err);
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });

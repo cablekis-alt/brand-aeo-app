@@ -828,22 +828,75 @@ export interface StoredContentFix {
   fix: { title: string; lead: string; why: string }
   notes: string[]
   reused?: boolean
+  applied?: AppliedContentFix
 }
+/** 「고쳤어요」 — 누른 때(ISO)와 그때 카드의 질문. */
+export interface AppliedContentFix {
+  at: string
+  questions: string[]
+}
+/** 수정안 없이 「고쳤어요」만 누른 글. */
+export interface AppliedOnlyContentFix {
+  key: string
+  url: string
+  applied: AppliedContentFix
+}
+export type ContentFixEntry = StoredContentFix | AppliedOnlyContentFix
+export const hasFixDraft = (e: ContentFixEntry | undefined): e is StoredContentFix => Boolean(e && 'fix' in e)
 
 /** 저장된 수정안(글 키별). null은 이 환경에 기능이 없다(웹 — 라우트 404). 그 밖의 실패는 이유와 함께 throw한다. */
-export async function loadContentFixes(tenantId: string): Promise<Record<string, StoredContentFix> | null> {
+export async function loadContentFixes(tenantId: string): Promise<Record<string, ContentFixEntry> | null> {
   let res: Response
   try {
     res = await fetch(`/api/content-fix/${encodeURIComponent(tenantId)}`)
   } catch (err) {
     throw new Error(`앱 서버에 닿지 못했습니다: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
   }
-  const body = (await res.json().catch(() => null)) as (Record<string, StoredContentFix> & { error?: unknown }) | null
+  const body = (await res.json().catch(() => null)) as (Record<string, ContentFixEntry> & { error?: unknown }) | null
   if (res.status === 404 && !(typeof body?.error === 'string' && body.error.startsWith('tenant not found'))) return null
   if (!res.ok || !body || typeof body !== 'object') {
     throw new Error(typeof body?.error === 'string' ? body.error : `수정안을 읽지 못했습니다 (HTTP ${res.status})`)
   }
-  return body as Record<string, StoredContentFix>
+  return body as Record<string, ContentFixEntry>
+}
+
+/** 「고쳤어요」 기록 · 되돌리기. 돌려주는 값은 그 글 항목(기록만 있던 글을 되돌리면 null). 실패하면 throw. */
+export async function setContentFixApplied(
+  tenantId: string,
+  input: { key: string; url: string; questions: string[] },
+  applied: boolean,
+): Promise<ContentFixEntry | null> {
+  const res = await fetch(`/api/content-fix/${encodeURIComponent(tenantId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...input, applied }),
+  })
+  const body = (await res.json().catch(() => ({}))) as { entry?: ContentFixEntry | null; error?: string }
+  if (!res.ok) throw new Error(body.error || `「고쳤어요」 기록 실패 (HTTP ${res.status})`)
+  return body.entry ?? null
+}
+
+/** 「고쳤어요」 누른 글의 효과 — server/contentFixEffect.ts와 같은 모양. */
+export interface ContentFixEffectResult {
+  tenantId: string
+  effects: Record<string, import('./contentFixEffect').FixEffect>
+  issues: string[]
+}
+
+/** 효과 읽기. null은 이 환경에 기능이 없다(웹 — 라우트 404). 그 밖의 실패는 이유와 함께 throw한다. */
+export async function loadContentFixEffects(tenantId: string): Promise<ContentFixEffectResult | null> {
+  let res: Response
+  try {
+    res = await fetch(`/api/content-fix-effect/${encodeURIComponent(tenantId)}`)
+  } catch (err) {
+    throw new Error(`앱 서버에 닿지 못했습니다: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
+  }
+  const body = (await res.json().catch(() => null)) as (ContentFixEffectResult & { error?: unknown }) | null
+  if (res.status === 404 && !(typeof body?.error === 'string' && body.error.startsWith('tenant not found'))) return null
+  if (!res.ok || !body || typeof body.effects !== 'object') {
+    throw new Error(typeof body?.error === 'string' ? body.error : `고친 글 효과를 읽지 못했습니다 (HTTP ${res.status})`)
+  }
+  return body
 }
 
 /** 수정안 만들기(있으면 재사용, force면 다시). 실패하면 throw — 글을 읽지 못한 이유도 그 문장 그대로 온다. */
