@@ -112,10 +112,11 @@ export default function ContentProgressBoard({
                       type="button"
                       className="progress-writer"
                       aria-pressed={on}
-                      title={on ? '거르기 풀기' : `${w.key} 글만 보기`}
+                      title={[on ? '거르기 풀기' : `${w.key} 글만 보기`, w.angle ? `관점: ${w.angle}` : ''].filter(Boolean).join('\n')}
                       onClick={() => onPickWriter(on ? null : w.key)}
                     >
                       {w.key} <span className="muted">{w.name}</span>
+                      {w.label && <span className="progress-writer-label">{w.label}</span>}
                     </button>
                   </th>
                   <td><Cell c={w.draft} /></td>

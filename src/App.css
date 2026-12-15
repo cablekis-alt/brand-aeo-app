@@ -11575,6 +11575,14 @@ button.ps-grid-cell:hover { border-color: var(--ink-2); }
 .progress-writer:hover { border-color: var(--line-strong); }
 .progress-writer[aria-pressed='true'] { border-color: var(--accent); color: var(--accent-ink); }
 .progress-writer .muted { font-weight: 400; font-size: 12px; }
+.progress-writer-label {
+  margin-left: 6px;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 12px;
+}
+.writer-angle { margin: 4px 0 10px; }
+.writer-angle b { margin-right: 6px; }
 .stage-cell {
   display: inline-flex;
   align-items: center;

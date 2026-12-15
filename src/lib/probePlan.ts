@@ -192,6 +192,25 @@ export function planWriters(plan: WriterPlan): (PlanWriter & { blog: string })[]
   return out
 }
 
+/** 글 이름 끝의 작성자 각도 — writer-plan이 「<주제> (<label>)」로 붙인다. */
+const NAME_LABEL = /\s\(([^()]+)\)$/
+
+/**
+ * 작성자 관점 — 그 작성자의 배정 글이 모두 같은 각도 · 같은 이름 꼬리를 가질 때만 돌려준다(글마다 다르면 null).
+ * 꼬리가 작성자 이름과 같으면(「운영자 (운영자)」) label은 null — 같은 말을 두 번 보이지 않는다.
+ * 배정 파일에 작성자 칸이 따로 없어 글에서 읽는다. 작성자 배정이 없으면 둘 다 null.
+ */
+export function writerViewpoint(plan: WriterPlan, key: string): { label: string | null; angle: string | null } {
+  const mine = plan.articles.filter((a) => a.writer.key === key)
+  if (mine.length === 0) return { label: null, angle: null }
+  const same = (values: (string | null)[]) => (values.every((v) => v !== null && v === values[0]) ? values[0] : null)
+  const label = same(mine.map((a) => NAME_LABEL.exec(a.name)?.[1].trim() || null))
+  return {
+    label: label === mine[0]!.writer.name ? null : label,
+    angle: same(mine.map((a) => a.angle.trim() || null)),
+  }
+}
+
 /** 잠금이 켜져 있는지 — 오늘(KST)이 마지막 날까지면 켜짐. plan이 없으면 꺼짐. */
 export function isActive(plan: WriterPlan | null, todayKst: string): boolean {
   return plan !== null && todayKst <= plan.activeUntil

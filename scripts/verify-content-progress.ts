@@ -13,7 +13,7 @@ import {
   stageTone,
 } from '../src/lib/contentProgress'
 import { AUTO_LATE_DAY, AUTO_TURN_DAY } from '../src/lib/indexAuto'
-import type { WriterPlan, WriterPlanArticle } from '../src/lib/probePlan'
+import { writerViewpoint, type WriterPlan, type WriterPlanArticle } from '../src/lib/probePlan'
 import { addDays, type PublishStatusRow } from '../src/lib/publishStatus'
 
 const checks: [string, boolean][] = []
@@ -154,6 +154,17 @@ ok('거르기 — 전체면 올린 글도', showsArticle(A[0]!.id, writerOf, { w
 ok('거르기 — 작성자를 고르면 그 작성자 글만', !showsArticle(A[3]!.id, writerOf, { writer: 'w1', mode: 'all' }, posted) && showsArticle(A[1]!.id, writerOf, { writer: 'w1', mode: 'all' }, posted))
 ok('거르기 — 발행 현황을 못 읽었으면 할 일만에서도 모두 보임(숨기지 않음)', showsArticle(A[0]!.id, writerOf, { writer: null, mode: 'todo' }, null))
 ok('칸 글자 — 대상이 없으면 「-」', cellText({ done: 0, total: 0, tone: 'na' }) === '-')
+
+// 작성자 관점 — 글 이름 꼬리 「(각도)」와 각도 문장이 그 작성자 글 모두에서 같을 때만
+ok('관점 — 이름 꼬리가 없으면 label null · 각도는 같으면 그대로', w1.label === null && w1.angle === '가상 각도')
+const labeled: WriterPlan = { ...plan, articles: plan.articles.map((a) => ({ ...a, name: `${a.name} (${a.writer.key === 'w1' ? '가족 · 부모님' : '사업자'})` })) }
+ok('관점 — 모든 글에 같은 꼬리면 label', writerViewpoint(labeled, 'w1').label === '가족 · 부모님' && writerViewpoint(labeled, 'w2').label === '사업자')
+const mixed: WriterPlan = { ...labeled, articles: labeled.articles.map((a, i) => (i === 0 ? { ...a, angle: '다른 각도', name: '꼬리 없는 이름' } : a)) }
+const firstKey = labeled.articles[0]!.writer.key
+ok('관점 — 글마다 다르면 null(꼬리 · 각도 따로)', writerViewpoint(mixed, firstKey).label === null && writerViewpoint(mixed, firstKey).angle === null)
+const selfNamed: WriterPlan = { ...plan, articles: plan.articles.map((a) => ({ ...a, name: `${a.name} (${a.writer.name})` })) }
+ok('관점 — 꼬리가 작성자 이름과 같으면 label null', writerViewpoint(selfNamed, 'w1').label === null && writerViewpoint(selfNamed, 'w1').angle === '가상 각도')
+ok('관점 — 배정에 없는 작성자면 둘 다 null', writerViewpoint(plan, 'w9').label === null && writerViewpoint(plan, 'w9').angle === null)
 
 let failed = 0
 for (const [label, pass] of checks) {

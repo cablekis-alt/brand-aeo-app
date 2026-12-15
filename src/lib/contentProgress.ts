@@ -1,4 +1,4 @@
-import { planWriters, type WriterPlan } from './probePlan'
+import { planWriters, writerViewpoint, type WriterPlan } from './probePlan'
 import type { PublishStatusRow } from './publishStatus'
 
 /**
@@ -53,6 +53,9 @@ export type NextStep =
 export interface WriterProgress {
   key: string
   name: string
+  /** 작성자 관점(짧은 이름 · 문장) — 글마다 다르면 null. */
+  label: string | null
+  angle: string | null
   articles: number
   draft: StageCell
   photo: PhotoCell
@@ -160,6 +163,7 @@ export function contentProgress(input: ProgressInput): { writers: WriterProgress
     return {
       key: w.key,
       name: w.name,
+      ...writerViewpoint(plan, w.key),
       articles: ids.length,
       draft: cell(draftedIds.length, ids.length),
       photo: { ...cell(p.filled, p.slots), empty: p.empty },

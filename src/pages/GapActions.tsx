@@ -59,6 +59,7 @@ import { photoSlotStats } from '../lib/photoAutoPick'
 import {
   extraArticleCap,
   planWriters,
+  writerViewpoint,
   topicGuard,
   writerArticle,
   writerChip,
@@ -1565,11 +1566,15 @@ export default function GapActions() {
             <span>작성자</span>
             <select value={writerKey ?? ''} onChange={(e) => setWriterPick({ tenantId: tenant.tenantId, key: e.target.value })}>
               <option value="">전체</option>
-              {planWriters(activePlan).map((w) => (
-                <option key={w.key} value={w.key}>
-                  {w.key} · {w.name}
-                </option>
-              ))}
+              {planWriters(activePlan).map((w) => {
+                const label = writerViewpoint(activePlan, w.key).label
+                return (
+                  <option key={w.key} value={w.key}>
+                    {w.key} · {w.name}
+                    {label ? ` (${label})` : ''}
+                  </option>
+                )
+              })}
             </select>
           </label>
         )}
@@ -1595,6 +1600,12 @@ export default function GapActions() {
           </span>
         )}
       </div>
+      {/* 작성자를 고르면 그 작성자의 관점 문장 — 배정 글의 「다룰 각도」와 같다(2026-12-15 사용자 요청). */}
+      {activePlan && writerKey && writerViewpoint(activePlan, writerKey).angle && (
+        <p className="hint writer-angle">
+          <b>관점</b> {writerViewpoint(activePlan, writerKey).angle}
+        </p>
+      )}
 
       {saveError && (
         <p className="error" role="alert">
@@ -1755,6 +1766,10 @@ export default function GapActions() {
               <div className="gap-grid">{extraForm(mainArticle.action)}</div>
             </details>
           )}
+
+          {/* 고칠 글 — 출처로 쓰였는데 이름이 안 나온 우리 글(2단계 첫 조각). 첫 화면에 둔다(2026-12-15 사용자 요청). 웹 · 고칠 글이 없는
+              브랜드는 그리지 않는다. */}
+          <FixArticleCards tenantId={tenant.tenantId} locked={pageLocked} />
         </>
       )}
 
@@ -1763,7 +1778,7 @@ export default function GapActions() {
         <details className="gap-more tools-more" open={bulkRunning === 'writer' || bulkRunning === 'photos' || undefined}>
           <summary>
             <b>도구 · 더 보기</b>{' '}
-            <span className="muted">— {activePlan ? '작성자 작업 · ' : ''}발행 설정 · 자사 사이트 묶음 · 고칠 글 · 질문 목록</span>
+            <span className="muted">— {activePlan ? '작성자 작업 · ' : ''}발행 설정 · 자사 사이트 묶음 · 질문 목록</span>
           </summary>
       {showWriters && activePlan && briefs !== null && drafts !== null && !loading && (
         // 작성자 단추 — 작성자마다 배정 글을 만들고 브리프 · 초안까지. 이번 주 밀린 질문이 없어도 배정 글은 만든다. 진행판이 상태를 보여 주므로
@@ -1841,8 +1856,6 @@ export default function GapActions() {
                 )}
           {ready && (
             <>
-          {/* 고칠 글 — 출처로 쓰였는데 이름이 안 나온 우리 글(2단계 첫 조각). 웹 · 고칠 글이 없는 브랜드는 그리지 않는다. */}
-          <FixArticleCards tenantId={tenant.tenantId} locked={pageLocked} />
 
           {plan.otherLost.length > 0 && (
             // 예전에는 유형마다 글을 한 편씩 썼다(질문 1~3개짜리). 글은 이제 한 편이라 여기 밝혀 둔다 — 목록 밖에 있어도 보이게,
