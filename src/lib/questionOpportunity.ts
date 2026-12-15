@@ -82,6 +82,8 @@ export interface OpportunityQuestion {
 export interface CountedItem {
   name: string
   count: number
+  /** 원래 주소(우리 글만) — name은 읽기 좋게 바꾼 꼴이라 다시 열 수 없다. 같은 글의 주소가 여럿이면 처음 본 것. */
+  url?: string
 }
 
 export interface OpportunityRow {
@@ -123,11 +125,14 @@ export function readableUrl(raw: string): string {
   return s.replace(/\/$/, '') || s
 }
 
-function topCounts(counts: Map<string, number>, n: number): CountedItem[] {
+function topCounts(counts: Map<string, number>, n: number, urls?: ReadonlyMap<string, string>): CountedItem[] {
   return [...counts.entries()]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, n)
-    .map(([name, count]) => ({ name, count }))
+    .map(([name, count]) => {
+      const url = urls?.get(name)
+      return url ? { name, count, url } : { name, count }
+    })
 }
 
 function bump(map: Map<string, number>, key: string): void {
@@ -175,6 +180,7 @@ export function computeQuestionOpportunity(
     let replaceable = 0
     const ranks: number[] = []
     const owned = new Map<string, number>()
+    const ownedUrls = new Map<string, string>()
     const sources = new Map<string, number>()
     const competitors = new Map<string, number>()
     for (const a of A) {
@@ -182,7 +188,11 @@ export function computeQuestionOpportunity(
       if (a.brandRank !== null) ranks.push(a.brandRank)
       const ownCites = a.citations.filter((c) => c.ownerType === 'brand-owned')
       if (ownCites.length > 0 && !a.mentioned) ownedNoName += 1
-      for (const c of ownCites) bump(owned, readableUrl(c.raw))
+      for (const c of ownCites) {
+        const key = readableUrl(c.raw)
+        bump(owned, key)
+        if (!ownedUrls.has(key)) ownedUrls.set(key, c.raw.trim())
+      }
       for (const c of a.citations) {
         citations += 1
         if (REPLACEABLE.has(c.ownerType)) replaceable += 1
@@ -212,7 +222,7 @@ export function computeQuestionOpportunity(
       score: opportunityScore(m, u, c, s),
       type: opportunityType(m, u, c),
       formats: answerFormats(rawTexts.get(q.questionId) ?? ''),
-      ownedCited: topCounts(owned, 3),
+      ownedCited: topCounts(owned, 3, ownedUrls),
       topSources: topCounts(sources, 3),
       competitors: topCounts(competitors, 3),
     })

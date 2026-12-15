@@ -202,6 +202,7 @@ import { parseUnignoreBody } from '../src/lib/postImport.js';
 import { getRunHistory, MAX_RUN_WEEKS } from './runHistory.js';
 import { previousRunAnswers } from './previousRun.js';
 import { questionOpportunity } from './questionOpportunity.js';
+import { ContentFixUnreadableError, generateContentFix, readContentFixes } from './contentFix.js';
 import { addExternalPost, ExternalPostsError, getExternalHistory, listExternalPosts, readOtherLedgers, updateExternalPost } from './externalPosts.js';
 import {
   addPublishedPost,
@@ -2803,6 +2804,68 @@ app.get('/api/question-opportunity/:tenantId', async (req, res) => {
     res.json(await questionOpportunity(store, tenant.tenantId));
   } catch (err) {
     console.error(`[question-opportunity] ${tenant.tenantId}:`, err);
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// 「고칠 글」 첫 문장 수정안(server/contentFix.ts) — 이름 붙이기 질문의 근거로 쓰인 우리 글을 브랜드 주어로. Express 전용(웹은 404 → 화면이 숨긴다).
+// GET은 저장된 수정안, POST는 생성(있으면 재사용, force=1이면 다시 만든다). 글을 읽지 못하면 422와 그 이유.
+app.get('/api/content-fix/:tenantId', async (req, res) => {
+  const tenant = await findTenant(req.params.tenantId);
+  if (!tenant) {
+    res.status(404).json({ error: `tenant not found: ${req.params.tenantId}` });
+    return;
+  }
+  try {
+    res.json(await readContentFixes(tenant.tenantId));
+  } catch (err) {
+    console.error(`[content-fix] ${tenant.tenantId}:`, err);
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/content-fix/:tenantId', async (req, res) => {
+  const tenant = await findTenant(req.params.tenantId);
+  if (!tenant) {
+    res.status(404).json({ error: `tenant not found: ${req.params.tenantId}` });
+    return;
+  }
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  const key = typeof b.key === 'string' ? b.key.trim() : '';
+  const url = typeof b.url === 'string' ? b.url.trim() : '';
+  const questions = Array.isArray(b.questions) ? b.questions.filter((q): q is string => typeof q === 'string' && q.trim() !== '') : [];
+  if (!key || !/^https?:\/\//i.test(url) || questions.length === 0) {
+    res.status(400).json({ error: 'key, url(http · https), questions가 필요합니다.' });
+    return;
+  }
+  try {
+    if (req.query.force !== '1') {
+      const existing = (await readContentFixes(tenant.tenantId))[key];
+      if (existing) {
+        res.json({ ...existing, reused: true });
+        return;
+      }
+    }
+    const stored = await generateContentFix(
+      tenant.tenantId,
+      { key, url, questions },
+      {
+        brandName: tenant.brandName,
+        aliases: tenant.aliases ?? [],
+        industry: tenant.industry,
+        region: tenant.region,
+        factGraph: tenant.factGraph ?? [],
+        language: tenant.questionLanguage,
+      },
+      getWriterClient(),
+    );
+    res.json({ ...stored, reused: false });
+  } catch (err) {
+    if (err instanceof ContentFixUnreadableError) {
+      res.status(422).json({ error: err.message });
+      return;
+    }
+    console.error(`[content-fix] ${tenant.tenantId}:`, err);
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });

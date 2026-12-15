@@ -23,6 +23,7 @@ import {
 } from '../lib/api'
 import DraftPanel from '../components/DraftPanel'
 import ExtraArticleForm from '../components/ExtraArticleForm'
+import FixArticleCards from '../components/FixArticleCards'
 import OwnerPhotoBox from '../components/OwnerPhotoBox'
 import PhotoAutoFill from '../components/PhotoAutoFill'
 import PublishList from '../components/PublishList'
@@ -1900,6 +1901,9 @@ export default function GapActions() {
               </section>
             </>
           )}
+
+          {/* 고칠 글 — 출처로 쓰였는데 이름이 안 나온 우리 글(2단계 첫 조각). 웹 · 고칠 글이 없는 브랜드는 그리지 않는다. */}
+          <FixArticleCards tenantId={tenant.tenantId} locked={pageLocked} />
 
           {plan.otherLost.length > 0 && (
             // 예전에는 유형마다 글을 한 편씩 썼다(질문 1~3개짜리). 글은 이제 한 편이라 여기 밝혀 둔다 — 목록 밖에 있어도 보이게,
