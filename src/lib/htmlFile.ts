@@ -199,10 +199,15 @@ export interface PublishHtmlInput {
   facts: FactNode[]
   /** 브랜드별 발행 설정 — 글 끝 상담 안내, 태그(keywords) · 카테고리(articleSection). */
   settings?: PublishSettings | null
+  /**
+   * 이 글이 올라갈 실제 주소(자사 사이트 묶음 — src/lib/siteBundle.ts). 있으면 canonical · og:url · JSON-LD url · mainEntityOfPage를 단다.
+   * 없으면 출력이 예전과 한 글자도 같다(글 카드 · 작성자 묶음의 .html은 올라갈 주소를 모른다).
+   */
+  canonicalUrl?: string
 }
 
 /** 완성된 HTML 문서. 본문은 <article>(발행본 — 글 끝 포함), <head>에 메타와 JSON-LD(Article + Organization). */
-export function buildPublishHtml({ stored, brand, facts, settings }: PublishHtmlInput): string {
+export function buildPublishHtml({ stored, brand, facts, settings, canonicalUrl }: PublishHtmlInput): string {
   const { markdown: md, photos } = publishArticleParts(stored, { brand, settings })
   // 실제로 글에 들어간 사진만 — 같은 사진을 두 자리에 썼으면 한 번. 공공 사진은 출처 · 이용 허락과 함께 ImageObject로(본문 figcaption의
   // 출처 줄과 같은 내용), 홈페이지 사진은 지금처럼 주소 글자로. 자사 화면은 넣지 않는다 — 앱 주소는 공개된 절대 주소가 아니다(본문의
@@ -230,6 +235,7 @@ export function buildPublishHtml({ stored, brand, facts, settings }: PublishHtml
     '@type': 'Article',
     headline: title,
     description,
+    ...(canonicalUrl ? { url: canonicalUrl, mainEntityOfPage: { '@type': 'WebPage', '@id': canonicalUrl } } : {}),
     inLanguage: 'ko',
     datePublished: published,
     dateModified: published,
@@ -255,7 +261,9 @@ export function buildPublishHtml({ stored, brand, facts, settings }: PublishHtml
     `<title>${escapeHtml(title)}</title>`,
     `<meta name="description" content="${escapeHtml(description)}">`,
     ...(keywords ? [`<meta name="keywords" content="${escapeHtml(keywords)}">`] : []),
+    ...(canonicalUrl ? [`<link rel="canonical" href="${escapeHtml(canonicalUrl)}">`] : []),
     `<meta property="og:type" content="article">`,
+    ...(canonicalUrl ? [`<meta property="og:url" content="${escapeHtml(canonicalUrl)}">`] : []),
     `<meta property="og:title" content="${escapeHtml(title)}">`,
     `<meta property="og:description" content="${escapeHtml(description)}">`,
     `<meta property="og:site_name" content="${escapeHtml(brand.brandName)}">`,

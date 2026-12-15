@@ -37,6 +37,8 @@ export type WriterBundleFile =
   | { kind: 'html'; name: string; text: string }
   | { kind: 'photo'; prefix: string; k: number; photo: AppliedPhoto; actionId: string; generatedAt: string }
   | { kind: 'credits'; name: string; photos: Extract<WriterBundleFile, { kind: 'photo' }>[]; today: string }
+  /** 다 만든 글자 파일(자사 사이트 묶음의 사이트맵 · 글 모음 · 안내문 — src/lib/siteBundle.ts). 받는 것 없이 그대로 쓴다. */
+  | { kind: 'text'; name: string; text: string; type: string }
 
 /** 공공 사진 출처 파일 이름 — 묶음 맨 앞에 보이게 00. */
 export const PHOTO_CREDITS_FILE = '00-사진 출처.txt'
@@ -155,6 +157,7 @@ export async function bundleFileContent(
     const { html, dropped, droppedMaps } = await inlineScreens(file.text, fetchScreen)
     return { name: file.name, blob: new Blob([html], { type: 'text/html;charset=utf-8' }), ...(dropped ? { dropped } : {}), ...(droppedMaps ? { droppedMaps } : {}) }
   }
+  if (file.kind === 'text') return { name: file.name, blob: new Blob([file.text], { type: file.type }) }
   if (file.kind === 'credits') return { name: file.name, blob: new Blob([photoCreditsText(file, (p) => names.get(p))], { type: 'text/plain;charset=utf-8' }) }
   const blob = await fetchDraftPhotoFile(tenantId, { actionId: file.actionId, generatedAt: file.generatedAt, place: file.photo.place })
   return { name: bundlePhotoName(file, blob.type), blob }

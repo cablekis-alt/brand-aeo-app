@@ -29,6 +29,7 @@ import PhotoAutoFill from '../components/PhotoAutoFill'
 import PublishList from '../components/PublishList'
 import PublishedUrlEditor from '../components/PublishedUrlEditor'
 import PublishSettingsPanel from '../components/PublishSettingsPanel'
+import SiteBundlePanel from '../components/SiteBundlePanel'
 import ArticleDrawer from '../components/ArticleDrawer'
 import ContentProgressBoard, { type StatusLoad } from '../components/ContentProgressBoard'
 import { contentProgress, postedArticleIds, showsArticle, type ListMode } from '../lib/contentProgress'
@@ -1869,6 +1870,17 @@ export default function GapActions() {
                     brand={tenant}
                     settings={publishSettings}
                     onSaved={(s) => setSettingsState({ key: tenant.tenantId, value: s })}
+                  />
+                )}
+                {drafts !== null && publishSettings !== null && (
+                  <SiteBundlePanel
+                    key={`site-${tenant.tenantId}`}
+                    tenantId={tenant.tenantId}
+                    brand={tenant}
+                    settings={publishSettings}
+                    articles={publishPlan.articles.flatMap((x) => (x.draft ? [{ id: x.action.id, draft: x.draft }] : []))}
+                    // 올린 글 — 올리기 목록의 「올림」(올린 주소 · 집행 상태)에, 작성자 배정 기간이면 발행 현황의 올린 글까지.
+                    postedIds={new Set([...publishPlan.rows.filter((r) => r.done).map((r) => r.article.action.id), ...(postedIds ?? [])])}
                   />
                 )}
                 {drafts !== null && manyArticles ? (
