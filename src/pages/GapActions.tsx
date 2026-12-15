@@ -26,6 +26,7 @@ import ExtraArticleForm from '../components/ExtraArticleForm'
 import FixArticleCards from '../components/FixArticleCards'
 import OwnerPhotoBox from '../components/OwnerPhotoBox'
 import PhotoAutoFill from '../components/PhotoAutoFill'
+import ArticleList from '../components/ArticleList'
 import PublishList from '../components/PublishList'
 import PublishedUrlEditor from '../components/PublishedUrlEditor'
 import PublishSettingsPanel from '../components/PublishSettingsPanel'
@@ -1391,22 +1392,20 @@ export default function GapActions() {
         })
       : null
   const articleCount = articleCards.filter((x) => x.action.kind === 'content').length
-  const confirmedCount = shownPlan.articles.filter((x) => x.confirmed).length
-  /** 글로 가기 — 글이 여러 편이면 서랍으로 열고(카드는 접혀 있다), 한 편이면 그 카드로 옮겨 간다. */
+  /** 글로 가기 — 글 서랍으로 연다(글은 목록에 한 줄씩이고 카드는 서랍에만 있다). */
   const showArticle = (id: string) => {
-    if (manyArticles && shownCards.some((x) => x.action.id === id)) {
-      setDrawerPick({ tenantId: tenant?.tenantId ?? '', id })
-      return
-    }
-    document.getElementById(`action-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    if (shownCards.some((x) => x.action.id === id)) setDrawerPick({ tenantId: tenant?.tenantId ?? '', id })
   }
+  /** 올린 글 — 이 글의 올린 주소(뺀 것 제외) · 발행 현황의 올린 글 · 집행 완료 가운데 하나라도. */
+  const isPostedArticle = (id: string) =>
+    posts.list.some((p) => p.articleId === id && !p.removedAt) ||
+    (postedIds?.has(id) ?? false) ||
+    plan.actions.some((a) => a.id === id && a.status === 'done')
 
   const satisfied = plan.actions.filter((a) => a.satisfied && a.status !== 'skip')
   const skipped = plan.actions.filter((a) => a.status === 'skip')
   const idle = plan.actions.filter(isIdleAction)
-  /** 글이 여러 편일 때만 글 목록 · 한꺼번에 만들기를 보인다 — 보통은 한 편(gapActions contentActions)이고, 손댄 채널이 따로 쓴 글을 가질 때만 늘어난다. */
-  const manyArticles = publishPlan.articles.length > 1
-  // 글 서랍 — 글이 여러 편이면 카드를 접어 두고 한 편씩 연다(2026-11-11 개편 시안). 브랜드마다 따로 두고, id ''는 사람이 닫은 것이라
+  // 글 서랍 — 글은 목록에 한 줄씩이고 카드는 서랍에서 한 편씩 연다(2026-11-11 개편 시안, 2026-12-15 한 편이어도). 브랜드마다 따로 두고, id ''는 사람이 닫은 것이라
   // 인용 갭 분석에서 넘어온 글(focus)로 다시 열지 않는다. 거르기로 목록에서 빠진 글이면 닫는다.
   const pickedDrawer = drawerPick && drawerPick.tenantId === tenant?.tenantId ? drawerPick.id : null
   // 넘어온 focus가 채널 항목이면 그 채널 줄을 가진 글의 서랍을 연다(페이지에는 채널 줄이 따로 없다).
@@ -1415,7 +1414,7 @@ export default function GapActions() {
       ? focusId
       : (shownPlan.rows.find((r) => r.target.id === focusId)?.article.action.id ?? '')
     : ''
-  const drawerId = manyArticles ? (pickedDrawer ?? focusArticleId) : ''
+  const drawerId = drafts !== null ? (pickedDrawer ?? focusArticleId) : ''
   const drawerIndex = drawerId ? shownCards.findIndex((x) => x.action.id === drawerId) : -1
   const drawerArticle = drawerIndex >= 0 ? shownCards[drawerIndex]! : null
   const openDrawerAt = (i: number) => setDrawerPick({ tenantId: tenant?.tenantId ?? '', id: shownCards[i]!.action.id })
@@ -1541,8 +1540,9 @@ export default function GapActions() {
                 글은 <b>한 편</b>입니다 — 언급률 · 추천 순위를 재는 카테고리 무관 질문 가운데 우리가 밀린 질문에 답합니다.
               </>
             )}{' '}
-            <b>① 글 확인</b>에서 그 글의 빈칸을 채우거나 빼면, <b>② 올리기 목록</b>에서 그 글을 올릴 곳이 열립니다.
-            목록은 그곳에 올리면 덮이는 질문이 많은 순서입니다.
+            글은 한 줄씩 보입니다 — <b>초안 없는 글 만들기</b>로 초안을 만들고, <b>PC로 내보내기</b>로 받아 고친 뒤, 올린 주소를 그 줄에
+            적으세요. 빈칸 채우기 · 사진 · 채널별 복사는 「열기」를 누르면 나오는 글 서랍에 있습니다. 작성자 작업 · 발행 설정 · 자사 사이트
+            묶음 · 고칠 글 · 밀린 질문 목록은 맨 아래 「도구 · 더 보기」에 있습니다.
           </p>
           <p>
             할 일은 저장된 측정으로 계산합니다. AI를 부르는 것은 초안 만들기, 빈칸 값 찾기, 채널용 글 만들기뿐입니다.
@@ -1668,6 +1668,103 @@ export default function GapActions() {
         />
       )}
 
+      {ready && (
+        <>
+          {open.length === 0 ? (
+            <p className="muted">
+              {/* 실증 질문도 카테고리 무관이라 「점수에 드는」을 붙인다 — 실증에서는 밀렸을 수 있다. */}
+              {plan.probes.length > 0
+                ? '점수에 드는 카테고리 무관 질문에서 밀린 곳은 없습니다.'
+                : plan.otherLost.length > 0
+                  ? '카테고리 무관 질문에서 밀린 곳은 없습니다.'
+                  : '남은 항목이 없습니다.'}
+            </p>
+          ) : publishPlan.articles.length === 0 ? (
+            // 카테고리 무관 질문을 모두 이긴 주 — 남은 것은 이미 올린 곳의 주소 줄뿐이다(lib/publishPlan.ts).
+            <p className="muted">{plan.probes.length > 0 ? '점수에 드는 ' : ''}카테고리 무관 질문에서 밀린 곳은 없습니다.</p>
+          ) : (
+            <section aria-label="글 목록">
+              <p className="doc-meta" role="status" style={{ marginTop: 0 }}>
+                보이는 글 {shownCards.length}편 · 초안 {shownCards.filter((x) => x.draft).length}편 · 올림{' '}
+                {shownCards.filter((x) => isPostedArticle(x.action.id)).length}편
+                {/* 올리기 곳 수는 작성자 · 할 일만 거르기와 무관한 브랜드 전체 셈이라 거를 때는 숨긴다. */}
+                {!filtering && publishPlan.rows.length > 0 && drafts !== null && ` · 이번 주 올리기 ${publishPlan.done}/${publishPlan.rows.length}곳`}
+                {plan.awaitingCount > 0 && ` · 다음 측정에서 확인할 곳 ${plan.awaitingCount}곳`}
+              </p>
+              {briefs !== null && drafts !== null && (
+                <BulkDrafts
+                  tenantId={tenant.tenantId}
+                  actions={shownCards.map((x) => x.action).filter((a) => a.kind === 'content')}
+                  briefs={briefs}
+                  drafts={drafts}
+                  mainId={mainId}
+                  onBrief={onBrief}
+                  onDraft={onDraft}
+                  locked={bulkRunning === 'writer' || bulkRunning === 'photos'}
+                  onBusyChange={bulkBusy(tenant.tenantId, 'all')}
+                />
+              )}
+              {drafts !== null ? (
+                shownCards.length > 0 && (
+                  <ArticleList
+                    tenantId={tenant.tenantId}
+                    brand={tenant}
+                    articles={shownCards}
+                    drafts={drafts}
+                    settings={publishSettings}
+                    writerOf={writerOfArticle}
+                    roleOf={(x) => (x === mainArticle ? '본 글' : x.draft || x.action.kind !== 'content' ? articleRoleOf(x.action).short : `질문 ${x.action.questionIds.length}개`)}
+                    isPosted={isPostedArticle}
+                    openId={drawerId}
+                    onOpen={showArticle}
+                    posts={canRecordPosts ? posts : null}
+                    probePlan={probe.plan}
+                    planUnreadable={probe.corrupt || probe.error !== null}
+                    extras={extras.available ? extras.list : null}
+                    locked={pageLocked}
+                  />
+                )
+              ) : (
+                // 초안 라우트가 없는 환경(웹) — 글 · 채널 카드로 근거 · 상태만 보인다.
+                <div className="gap-grid">
+                  {shownCards.map((x) => (
+                    <Fragment key={x.action.id}>{cardOf(x)}</Fragment>
+                  ))}
+                  {openListing.map((a) => (
+                    <ActionCard key={a.id} action={a} focused={focusId === a.id} canSaveStatus={canSaveStatus} onStatus={setStatus} tenantId={tenant.tenantId} briefs={briefs} onBrief={onBrief} drafts={drafts} onDraft={onDraft} posts={cardPosts} weekOf={weekOf} coveredBy={coverageOf(a)} />
+                  ))}
+                </div>
+              )}
+              {shownCards.length === 0 && (
+                <p className="muted">
+                  {writerKey
+                    ? '이 작성자의 글이 아직 없어요 — 「도구 · 더 보기」의 작성자 작업으로 만드세요.'
+                    : listMode === 'todo'
+                      ? '안 올린 글이 없어요 — 위 「전체」를 누르면 올린 글도 보여요.'
+                      : '보일 글이 없어요.'}
+                </p>
+              )}
+            </section>
+          )}
+
+          {mainArticle && formSlot !== null && formSlot !== 'probes' && extras.available && (
+            <details className="gap-more">
+              <summary>
+                <b>글 하나 더</b> <span className="muted">— 질문을 골라 새 글을 정합니다(정한 뒤 초안 만들기)</span>
+              </summary>
+              <div className="gap-grid">{extraForm(mainArticle.action)}</div>
+            </details>
+          )}
+        </>
+      )}
+
+      {!loading && (
+        // 도구 — 날마다 쓰지 않는 칸을 한곳에 접어 둔다(2026-12-15 콘텐츠 생성 단순화). 일괄 실행이 도는 동안은 펼친다.
+        <details className="gap-more tools-more" open={bulkRunning === 'writer' || bulkRunning === 'photos' || undefined}>
+          <summary>
+            <b>도구 · 더 보기</b>{' '}
+            <span className="muted">— {activePlan ? '작성자 작업 · ' : ''}발행 설정 · 자사 사이트 묶음 · 고칠 글 · 질문 목록</span>
+          </summary>
       {showWriters && activePlan && briefs !== null && drafts !== null && !loading && (
         // 작성자 단추 — 작성자마다 배정 글을 만들고 브리프 · 초안까지. 이번 주 밀린 질문이 없어도 배정 글은 만든다. 진행판이 상태를 보여 주므로
         // 단추 칸은 접어 둔다 — 일괄 실행이 도는 동안은 펼친다(접어도 실행은 이어진다 — 칸이 화면에서 빠지지 않는다).
@@ -1706,122 +1803,7 @@ export default function GapActions() {
         </details>
       )}
 
-      {ready && (
-        <>
-          {open.length === 0 ? (
-            <p className="muted">
-              {/* 실증 질문도 카테고리 무관이라 「점수에 드는」을 붙인다 — 실증에서는 밀렸을 수 있다. */}
-              {plan.probes.length > 0
-                ? '점수에 드는 카테고리 무관 질문에서 밀린 곳은 없습니다.'
-                : plan.otherLost.length > 0
-                  ? '카테고리 무관 질문에서 밀린 곳은 없습니다.'
-                  : '남은 항목이 없습니다.'}
-            </p>
-          ) : (
-            <>
-              {publishPlan.rows.length > 0 && drafts !== null && (
-                <section className="publish-progress" aria-label="이번 주 올리기 진행">
-                  <div className="publish-progress-row">
-                    <span>
-                      이번 주 올리기 <b>{publishPlan.done}</b> / {publishPlan.rows.length}곳
-                    </span>
-                    {publishPlan.totalQuestions > 0 && (
-                      <span className="muted">
-                        올린 글이 덮는 질문 <b>{publishPlan.coveredQuestions}</b> / {publishPlan.totalQuestions}개
-                      </span>
-                    )}
-                  </div>
-                  <div
-                    className="publish-progress-bar"
-                    role="progressbar"
-                    aria-label="올린 곳"
-                    aria-valuemin={0}
-                    aria-valuemax={publishPlan.rows.length}
-                    aria-valuenow={publishPlan.done}
-                  >
-                    <span style={{ width: `${(publishPlan.done / publishPlan.rows.length) * 100}%` }} />
-                  </div>
-                  {plan.awaitingCount > 0 && (
-                    <p className="publish-progress-note">
-                      올렸다고 표시했지만 데이터가 아직 확인하지 못한 곳 <b>{plan.awaitingCount}곳</b> — 다음 측정에서 확인합니다.
-                    </p>
-                  )}
-                </section>
-              )}
-
-              {publishPlan.articles.length === 0 && (
-                // 카테고리 무관 질문을 모두 이긴 주 — 남은 것은 이미 올린 곳의 주소 줄뿐이다(lib/publishPlan.ts).
-                <p className="muted">
-                  {plan.probes.length > 0 ? '점수에 드는 ' : ''}카테고리 무관 질문에서 밀린 곳은 없습니다. 아래는 이미 올린 곳입니다.
-                </p>
-              )}
-
-              {publishPlan.articles.length > 0 && (
-              <section>
-                <h3 className="step-head">
-                  ① 글 확인
-                  {manyArticles && (
-                    <>
-                      {' '}
-                      <span className="muted">
-                        {shownPlan.articles.length}편 중 {confirmedCount}편 확인됨
-                      </span>
-                    </>
-                  )}
-                </h3>
-                <p className="hint" style={{ marginTop: 0 }}>
-                  {manyArticles
-                    ? '빈칸을 채우거나 빼면 그 글이 확인되고, 아래 올리기 목록에서 그 글의 줄이 열립니다.'
-                    : '빈칸을 채우거나 빼면 글이 확인되고, 아래 올리기 목록의 줄이 열립니다. 모든 곳에 이 글 한 편을 올립니다.'}
-                </p>
-                {manyArticles && (
-                  // 글이 여러 편이면 카드는 접어 두고 이 목록에서 「열기」로 서랍을 연다 — 한 줄에 올림 · 작성자 · 빈칸 상태를 함께 본다.
-                  <ul className="article-check-list" aria-label="글별 확인 상태">
-                    {shownCards.map((x) => {
-                      const state = articleStateOf(x)
-                      const writer = writerOfArticle(x.action.id)
-                      const posted = postedIds ? postedIds.has(x.action.id) : null
-                      return (
-                        <li key={x.action.id} className={drawerId === x.action.id ? 'is-open' : undefined}>
-                          {posted !== null && (
-                            <span className={`status-pill ${posted ? 'st-good' : 'st-warn'}`}>{posted ? '올림' : '안 올림'}</span>
-                          )}
-                          <span className={`status-pill ${state.tone}`}>{state.label}</span>
-                          {writer && <span className="article-check-writer">{writer}</span>}
-                          {/* 사용자가 알아보는 것은 글 제목이다 — 글이 없을 때만 항목 이름. */}
-                          <span className="article-check-title">
-                            {x.draft ? draftTitle(effectiveDraft(x.draft)) : x.action.title}
-                            {x.draft && <span className="muted"> · {articleRoleOf(x.action).short}</span>}
-                          </span>
-                          <button type="button" onClick={() => showArticle(x.action.id)}>
-                            열기
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
-                {manyArticles && shownCards.length === 0 && (
-                  <p className="muted">
-                    {listMode === 'todo' ? '안 올린 글이 없어요 — 위 「전체」를 누르면 올린 글도 보여요.' : '보일 글이 없어요.'}
-                  </p>
-                )}
-                {/* 한 편이면 카드의 「초안 만들기」가 같은 일을 한다. */}
-                {manyArticles && briefs !== null && drafts !== null && (
-                  <BulkDrafts
-                    tenantId={tenant.tenantId}
-                    actions={shownCards.map((x) => x.action)}
-                    briefs={briefs}
-                    drafts={drafts}
-                    mainId={mainId}
-                    onBrief={onBrief}
-                    onDraft={onDraft}
-                    locked={bulkRunning === 'writer' || bulkRunning === 'photos'}
-                    onBusyChange={bulkBusy(tenant.tenantId, 'all')}
-                  />
-                )}
-                {/* 작성자 배정이 없는 브랜드의 사진 자동 채우기 — 배정이 있으면 위 작성자 칸에 있다. 한 편이면 글의 「홈페이지 사진」 칸에서. */}
-                {!activePlan &&
+          {ready && !activePlan &&
                   photosOn &&
                   photoCards.length > 1 &&
                   drafts !== null &&
@@ -1837,32 +1819,6 @@ export default function GapActions() {
                     onStored={(s) => passForTenant(currentTenant.current, tenant.tenantId, s, onDraft)}
                   />
                 )}
-                {writerKey && shownCards.length === 0 && (
-                  <p className="muted">이 작성자의 글이 아직 없어요 — 위 작성자 단추로 만드세요.</p>
-                )}
-                {manyArticles ? (
-                  // 글 카드는 서랍에서 연다(위 목록의 「열기」) — 「글 더 만들기」만 목록 아래에 둔다.
-                  mainArticle && formSlot !== null && extras.available && <div className="gap-grid">{extraForm(mainArticle.action)}</div>
-                ) : (
-                  <div className="gap-grid">
-                    {shownCards.map((x) => (
-                      <Fragment key={x.action.id}>
-                        {cardOf(x)}
-                        {/* 「글 더 만들기」는 본 글 카드 바로 아래. 이 환경에 기능이 없으면(웹) 칸째 숨긴다 — 오류 문구도 띄우지 않는다. */}
-                        {x === mainArticle && formSlot === 'under-main' && extras.available && extraForm(x.action)}
-                      </Fragment>
-                    ))}
-                    {/* 작성자를 골라 본 글 카드가 걸러진 주 — 「글 더 만들기」를 글 카드 뒤에 둔다. */}
-                    {mainArticle && formSlot === 'after-cards' && extras.available && extraForm(mainArticle.action)}
-                  </div>
-                )}
-              </section>
-              )}
-
-              <section>
-                <h3 className="step-head">
-                  ② 올리기 목록 <span className="muted">— 한 줄이 한 번 올리기입니다. 덮는 질문이 많은 곳부터.</span>
-                </h3>
                 {drafts !== null && publishSettings !== null && (
                   <PublishSettingsPanel
                     key={tenant.tenantId}
@@ -1883,55 +1839,8 @@ export default function GapActions() {
                     postedIds={new Set([...publishPlan.rows.filter((r) => r.done).map((r) => r.article.action.id), ...(postedIds ?? [])])}
                   />
                 )}
-                {drafts !== null && manyArticles ? (
-                  // 글이 여러 편이면 글마다 한 줄 — 채널마다 올림 · 대기만 보이고, 복사 · 주소 적기는 그 글의 서랍에서 한다(2026-11-11 개편 시안).
-                  <>
-                    <p className="hint" style={{ marginTop: 0 }}>글마다 한 줄입니다 — 「열기」를 누르면 서랍에서 채널별 복사 · 주소 적기를 해요.</p>
-                    <ul className="publish-summary" aria-label="글별 올리기">
-                      {shownPlan.articles.map((x) => {
-                        const rows = shownPlan.rows.filter((r) => r.article.action.id === x.action.id)
-                        if (rows.length === 0) return null
-                        return (
-                          <li key={x.action.id}>
-                            <span className="publish-summary-title">{x.draft ? draftTitle(effectiveDraft(x.draft)) : x.action.title}</span>
-                            <span className="publish-summary-chips">
-                              {rows.map((r) => (
-                                <span key={r.key} className={`status-pill ${r.done ? 'st-good' : r.locked ? 'st-ok' : 'st-warn'}`}>
-                                  {r.name} · {r.done ? '올림' : r.locked ? '빈칸 처리 전' : '대기'}
-                                </span>
-                              ))}
-                            </span>
-                            <button type="button" onClick={() => showArticle(x.action.id)}>
-                              열기
-                            </button>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  </>
-                ) : drafts !== null ? (
-                  <PublishList
-                    tenantId={tenant.tenantId}
-                    plan={shownPlan}
-                    settings={publishSettings}
-                    adaptations={adaptations}
-                    onAdapted={onAdapted}
-                    focusId={focusId}
-                    onShowArticle={showArticle}
-                    urlSlot={urlSlotOf}
-                  />
-                ) : (
-                  // 초안 라우트가 없는 환경(웹) — 올릴 글이 없으니 채널 카드로 근거 · 상태만 보인다.
-                  <div className="gap-grid">
-                    {openListing.map((a) => (
-                      <ActionCard key={a.id} action={a} focused={focusId === a.id} canSaveStatus={canSaveStatus} onStatus={setStatus} tenantId={tenant.tenantId} briefs={briefs} onBrief={onBrief} drafts={drafts} onDraft={onDraft} posts={cardPosts} weekOf={weekOf} coveredBy={coverageOf(a)} />
-                    ))}
-                  </div>
-                )}
-              </section>
-            </>
-          )}
-
+          {ready && (
+            <>
           {/* 고칠 글 — 출처로 쓰였는데 이름이 안 나온 우리 글(2단계 첫 조각). 웹 · 고칠 글이 없는 브랜드는 그리지 않는다. */}
           <FixArticleCards tenantId={tenant.tenantId} locked={pageLocked} />
 
@@ -2059,10 +1968,12 @@ export default function GapActions() {
             </ul>
             </details>
           </section>
-        </>
+            </>
+          )}
+        </details>
       )}
 
-      {ready && drawerArticle && drafts !== null && (
+      {drawerArticle && drafts !== null && (
         // 글 서랍 — 그 글의 카드(확인 · 사진)와 그 글의 올리기 줄(채널별 복사 · 주소 적기). 이전/다음은 지금 보이는 목록 차례.
         <ArticleDrawer
           title={drawerArticle.draft ? draftTitle(effectiveDraft(drawerArticle.draft)) : drawerArticle.action.title}

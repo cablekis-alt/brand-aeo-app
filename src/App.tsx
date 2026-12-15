@@ -1,4 +1,4 @@
-import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
 import Answers from './pages/Answers'
 import Portfolio from './pages/Portfolio'
@@ -24,7 +24,6 @@ import QuestionWinLoss from './pages/QuestionWinLoss'
 import QuestionOpportunity from './pages/QuestionOpportunity'
 import ContentLibrary from './pages/ContentLibrary'
 import GapActions from './pages/GapActions'
-import WriteArticles from './pages/WriteArticles'
 import GapAnalysis from './pages/GapAnalysis'
 import Ranking from './pages/Ranking'
 import SentimentDashboard from './pages/SentimentDashboard'
@@ -43,7 +42,8 @@ export default function App() {
             <Route path="diagnosis" element={<BrandDiagnosis />} />
             <Route path="question-winloss" element={<QuestionWinLoss />} />
             <Route path="gap-analysis" element={<GapAnalysis />} />
-            <Route path="write" element={<WriteArticles />} />
+            {/* 글 만들기(v0.5.31)는 콘텐츠 생성에 합쳤다(2026-12-15) — 옛 주소로 들어와도 그 화면으로. */}
+            <Route path="write" element={<Navigate to="/gap-actions" replace />} />
             <Route path="gap-actions" element={<GapActions />} />
             <Route path="content-library" element={<ContentLibrary />} />
             <Route path="publish-status" element={<PublishStatus />} />

@@ -64,8 +64,6 @@ export const MENU: MenuGroup[] = [
     items: [
       // 「실행 항목」에서 이름을 바꿨다. 이 화면이 실제로 하는 일은 쓸 글을 정하고 만들어
       // 내보내는 것이고, 고객이 찾는 말도 그쪽이다. 배지(남은 건수)는 그대로 쓴다.
-      // 글을 고르고 · 한꺼번에 만들고 · PC로 내보내고 · 올린 주소만 적는 단순한 화면(2026-12-15). 콘텐츠 생성은 세부 작업용으로 그대로 둔다.
-      { label: '글 만들기', to: '/write', icon: 'content', customerOnly: true },
       { label: '콘텐츠 생성', to: '/gap-actions', badge: 'actions', icon: 'content', customerOnly: true },
       { label: '콘텐츠 보관함', to: '/content-library', icon: 'library', customerOnly: true },
       // 고객 브랜드 모두의 올린 글 · 작성자별 진행 · 네이버 노출 · 구글 색인 확인을 한 표로 — 브랜드를 고르지 않는 화면이다(Layout MANAGEMENT_ROUTES).
