@@ -16,7 +16,7 @@ import { writeJsonAtomic } from './tenantWriteQueue.js';
 import { configuredOwnedDomains, loadRuntimeTenants } from './tenantRegistry.js';
 import { hostKey, ownedHostKey } from '../src/lib/brandVariant.js';
 import { isSharedPlatformHost } from '../src/lib/sharedHosts.js';
-import { isBlogEntry, isBlogPathHost, ownedEntryKey, urlMatchesOwnedEntry } from '../src/lib/ownedEntry.js';
+import { isBlogEntry, isBlogPathHost, ownedEntryKey, ownerTypeResolver, urlMatchesOwnedEntry } from '../src/lib/ownedEntry.js';
 import { isMultiTenantRoot, isPublicSuffix } from '../src/lib/siteGroup.js';
 import type { WeeklyScorecard } from '../src/prompts/b8-report.js';
 import type { QuestionBank, ResultStore, RunMeta } from './store.js';
@@ -111,10 +111,10 @@ interface Context {
   reason: string | null;
 }
 
-async function loadContext(tenantId: string): Promise<Context> {
+async function loadContext(tenantId: string, allowCohortOnly = false): Promise<Context> {
   const runtime = await loadRuntimeTenants();
   const tenant = runtime.find((t) => t.tenantId === tenantId);
-  if (!tenant || tenant.cohortOnly) throw new EditorError(404, `고객 브랜드를 찾을 수 없습니다: ${tenantId}`);
+  if (!tenant || (tenant.cohortOnly && !allowCohortOnly)) throw new EditorError(404, `고객 브랜드를 찾을 수 없습니다: ${tenantId}`);
   // 고정 주소는 설정에서 읽는다 — 런타임 목록에서 더한 주소를 빼면, 같은 주소가 나중에 설정에도 들어간 경우 그 주소를 뺄 수 있는
   // 더한 주소로 잘못 보여 준다(빼도 설정에 남아 바뀌지 않는다).
   const configured = await configuredOwnedDomains(tenantId);
@@ -216,6 +216,33 @@ async function strictBank(store: ResultStore, tenantId: string, recorded: string
 /** 그 주에 경쟁사가 있었는가 — 지금 설정이 아니라 그 주 카드로 본다(scripts/rescore-local.ts hadCompetitors). */
 const hadCompetitors = (c: WeeklyScorecard) => c.shareOfMention !== null || typeof c.shareOfMentionMentions === 'number';
 
+/** 판정 레코드를 고친 사본과 바꾼 인용 수 — 지난 기록 고치기(computePast)가 주 · 회차마다 부른다. */
+type Reclassify = (analyses: QuestionRepeatAnalysis[]) => { analyses: QuestionRepeatAnalysis[]; promoted: number };
+
+/**
+ * 판정이 자사라 했지만 경쟁사 · 다른 등록 브랜드 주소인 인용을 바로잡는다(ownerTypeResolver) — 자사로 적힌 인용만 본다.
+ * 자사 주소 목록으로 자사가 되는 쪽(더하기)은 promote가 맡는다.
+ */
+export function demoteForeign(
+  analyses: QuestionRepeatAnalysis[],
+  resolve: ReturnType<typeof ownerTypeResolver>,
+): { analyses: QuestionRepeatAnalysis[]; promoted: number } {
+  const next = structuredClone(analyses);
+  let promoted = 0;
+  for (const a of next) {
+    for (const c of a.citations ?? []) {
+      if (c.ownerType !== 'brand-owned' || !c.raw) continue;
+      const to = resolve(c.raw, c.ownerType);
+      if (to !== c.ownerType) {
+        c.ownerType = to;
+        promoted += 1;
+      }
+    }
+    a.brandOwnedCitation = (a.citations ?? []).some((c) => c.ownerType === 'brand-owned');
+  }
+  return { analyses: next, promoted };
+}
+
 /** 더한 주소 인용을 자사로 — 고친 사본과 바꾼 수. */
 function promote(analyses: QuestionRepeatAnalysis[], added: string[]): { analyses: QuestionRepeatAnalysis[]; promoted: number } {
   const next = structuredClone(analyses);
@@ -297,7 +324,7 @@ interface PastWork {
  * rewriteFingerprints — 더하기만 할 때 참. 빼기가 섞이면 옛 회차는 뺀 주소를 자사로 본 판정이 그대로 남으므로, 지문을 새 설정으로
  * 바꾸면 다음 측정과의 「판정 맥락」 끊김이 사라진다(검토 반영).
  */
-async function computePast(ctx: Context, added: string[], finalExtra: string[], rewriteFingerprints: boolean, store: ResultStore): Promise<PastWork> {
+async function computePast(ctx: Context, fix: Reclassify, finalExtra: string[], rewriteFingerprints: boolean, store: ResultStore): Promise<PastWork> {
   const tenantId = ctx.tenant.tenantId;
   const history = await store.getScorecardHistory(tenantId, Number.MAX_SAFE_INTEGER);
   const oldScores = history.map((h) => h.aeoScore.current);
@@ -316,7 +343,7 @@ async function computePast(ctx: Context, added: string[], finalExtra: string[], 
     const priorOld = oldScores.slice(0, i);
     const priorNew = newScores.slice(0, i);
     const stored = await store.getQuestionAnalyses(tenantId, weekOf);
-    const { analyses, promoted } = promote(stored, added);
+    const { analyses, promoted } = fix(stored);
     let next = structuredClone(card);
     let rateBefore = card.brandOwnedCitationRate;
     let rateAfter = card.brandOwnedCitationRate;
@@ -336,7 +363,7 @@ async function computePast(ctx: Context, added: string[], finalExtra: string[], 
     let runPromoted = 0;
     const { runs } = await store.listRunSnapshots(tenantId, weekOf);
     for (const run of runs) {
-      const p = promote(run.analyses, added);
+      const p = fix(run.analyses);
       runPromoted += p.promoted;
       let runCard = structuredClone(run.scorecard);
       if (p.promoted > 0) {
@@ -407,7 +434,7 @@ async function computePlan(ctx: Context, input: OwnedDomainsInput, store: Result
     if (hit) notes.push(`${t.brandName}의 경쟁사 목록에 이 주소(${hit.name})가 있어요 — 그 브랜드에서는 경쟁사 인용으로 남아요.`);
   }
   const applyPast = input.applyPast && added.length > 0;
-  const work = applyPast && errors.length === 0 ? await computePast(ctx, added, input.extra, removed.length === 0, store) : null;
+  const work = applyPast && errors.length === 0 ? await computePast(ctx, (a) => promote(a, added), input.extra, removed.length === 0, store) : null;
   if (!applyPast && added.length > 0) notes.push('지난 측정은 그대로라, 다음 측정의 자사 인용률 · 점수가 주소를 더한 만큼 오를 수 있어요.');
   const past = work
     ? { weeks: work.weeks, promoted: work.promoted, runPromoted: work.runPromoted, runs: work.runs.length, skipped: work.skipped, cohortWeeks: work.cohortWeeks.length }
@@ -475,9 +502,33 @@ export async function saveOwnedDomains(tenantId: string, raw: unknown, previewKe
   if (measureInFlight()) throw new EditorError(409, '측정이 진행 중이에요. 끝난 뒤에 저장해 주세요.');
 
   const backupDir = `before-owned-domains-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  const ranksUpdated = await writePast(tenantId, work, store, backupDir, {
+    files: [path.join(tenantDir(tenantId), 'owned-domains.json')],
+    write: () => writeExtraOwnedDomains(tenantId, plan.extra),
+  });
+  return {
+    ok: true,
+    tenantId,
+    extra: plan.extra,
+    applied: work ? { weeks: work.cards.length, runs: work.runs.length, promoted: work.promoted, runPromoted: work.runPromoted, ranksUpdated } : null,
+    backupDir,
+  };
+}
+
+/**
+ * 지난 기록 고친 것을 쓴다 — 바꿀 파일을 먼저 data/<id>/<backupDir>/ 아래 같은 상대 경로로 남기고(다른 브랜드 카드는 그 안 _cohort/),
+ * 중간에 실패하면 되돌린다. before는 같은 백업 · 되돌리기에 묶을 파일과 그 쓰기(자사 주소 저장). 다시 센 순위 수를 낸다.
+ */
+async function writePast(
+  tenantId: string,
+  work: PastWork | null,
+  store: ResultStore,
+  backupDir: string,
+  before: { files: string[]; write: () => Promise<void> } | null,
+): Promise<number> {
   const root = path.join(tenantDir(tenantId), backupDir);
   const own = (...p: string[]) => path.join(tenantDir(tenantId), ...p);
-  const files = [own('owned-domains.json')];
+  const files = [...(before?.files ?? [])];
   if (work) {
     for (const a of work.analyses) files.push(own(a.weekOf, 'question-analyses.json'));
     for (const c of work.cards) files.push(own(c.weekOf, 'scorecard.json'));
@@ -503,7 +554,7 @@ export async function saveOwnedDomains(tenantId: string, raw: unknown, previewKe
 
   let ranksUpdated = 0;
   try {
-    await writeExtraOwnedDomains(tenantId, plan.extra);
+    if (before) await before.write();
     if (work) {
       for (const a of work.analyses) await writeJsonAtomic(own(a.weekOf, 'question-analyses.json'), a.analyses);
       for (const c of work.cards) await store.saveScorecard(c);
@@ -528,11 +579,44 @@ export async function saveOwnedDomains(tenantId: string, raw: unknown, previewKe
     }
     throw err;
   }
-  return {
-    ok: true,
+  return ranksUpdated;
+}
+
+/** 남의 주소 자사 판정 바로잡기 미리보기의 한 브랜드. */
+export interface ForeignOwnedFix {
+  tenantId: string;
+  brandName: string;
+  weeks: PastWeekChange[];
+  /** 주 파일 · 회차에서 바로잡을 인용 수. */
+  changed: number;
+  runChanged: number;
+  runs: number;
+  cohortWeeks: number;
+  skipped: string[];
+}
+
+/**
+ * 판정 모델이 경쟁사 · 다른 등록 브랜드 주소를 자사로 적은 지난 기록을 바로잡는다(2026-12-15) — apply가 거짓이면 미리보기만.
+ * 점수 · 전주 · 4주 평균 · 회차 · 코호트 순위는 자사 주소 더하기의 「지난 측정에도 적용」과 같은 길로 고친다. 판정 맥락 지문은 그대로.
+ */
+export async function fixForeignOwned(tenantId: string, store: ResultStore, apply: boolean): Promise<ForeignOwnedFix & { backupDir: string | null; ranksUpdated: number }> {
+  if (measureInFlight()) throw new EditorError(409, '측정이 진행 중이에요. 끝난 뒤에 해 주세요.');
+  const ctx = await loadContext(tenantId, true);
+  const resolve = ownerTypeResolver(ctx.tenant, ctx.runtime);
+  const work = await computePast(ctx, (a) => demoteForeign(a, resolve), ctx.extra, false, store);
+  const summary: ForeignOwnedFix = {
     tenantId,
-    extra: plan.extra,
-    applied: work ? { weeks: work.cards.length, runs: work.runs.length, promoted: work.promoted, runPromoted: work.runPromoted, ranksUpdated } : null,
-    backupDir,
+    brandName: ctx.tenant.brandName,
+    weeks: work.weeks,
+    changed: work.promoted,
+    runChanged: work.runPromoted,
+    runs: work.runs.length,
+    cohortWeeks: work.cohortWeeks.length,
+    skipped: work.skipped,
   };
+  const touched = work.analyses.length + work.cards.length + work.runs.length > 0;
+  if (!apply || !touched) return { ...summary, backupDir: null, ranksUpdated: 0 };
+  const backupDir = `before-foreign-owned-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  const ranksUpdated = await writePast(tenantId, work, store, backupDir, null);
+  return { ...summary, backupDir, ranksUpdated };
 }
