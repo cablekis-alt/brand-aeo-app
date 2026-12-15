@@ -1354,6 +1354,7 @@ export default function GapActions() {
   })
   const extraForm = (main: GapAction | null) => (
     <ExtraArticleForm
+      tenantId={tenant?.tenantId ?? ''}
       main={main}
       probes={plan.probes}
       extraActions={extraActions}

@@ -1,6 +1,17 @@
-import { useId, useState } from 'react'
-import type { NewExtraArticleInput } from '../lib/api'
+import { useEffect, useId, useState } from 'react'
+import { loadQuestionOpportunity, type NewExtraArticleInput } from '../lib/api'
 import { EXTRA_LIMITS, NAME_AND_ANGLE_LIMIT, questionTextKey } from '../lib/extraArticles'
+import {
+  opportunityTags,
+  questionTagLabel,
+  sortByOpportunity,
+  suggestCount,
+  suggestPick,
+  SUGGEST_SIZE,
+  SUGGEST_TYPES,
+  type QuestionTag,
+} from '../lib/extraSuggest'
+import { OPPORTUNITY_TYPE_LABEL } from '../lib/questionOpportunity'
 import { extraTakers, probeQuestionList, takenByLabel, type GapAction } from '../lib/gapActions'
 import { topicGuard, type WriterPlan, type WriterPlanArticle } from '../lib/probePlan'
 import { todayKst } from '../lib/publishedUrl'
@@ -23,6 +34,10 @@ import { VERDICT_WORD, type WinLossRow } from '../lib/questionWinLoss'
  * 작성자 배정 기간(probePlan — src/lib/probePlan.ts)에는 질문을 고르지 않는다 — 「배정표 글」 가운데 하나를 골라 그 정의(이름 · 각도 ·
  * 질문 · 문장)를 그대로 보낸다. 질문 목록은 읽기만 한다. 배정표 밖 글은 서버도 막는다(server/extraArticles.ts). probePlan이 없으면 지금과
  * 같다.
+ *
+ * 질문별 기회(src/lib/extraSuggest.ts) — 본 글 질문마다 유형 · 기회 점수 · 답 형식 꼬리표를 달고, 「기회 높은 순」으로 바꿔 보거나
+ * 「빈 땅 · 경쟁사 자리 상위 5개」를 한 번에 체크한다. 기본 순서는 그대로다. 배정 기간에는 꼬리표만 보인다. 기회를 못 불러오면(웹 ·
+ * 측정 전 · 오류) 꼬리표 없이 지금과 같다.
  */
 
 /** 서버와 같은 정리 — 공백을 하나로 줄이고 앞뒤를 뗀다(src/lib/extraArticles.ts). 글자 수도 이 값으로 센다. */
@@ -37,7 +52,10 @@ interface QuestionItem {
   takenBy: string[]
 }
 
+type OppState = { tenantId: string; tags: ReadonlyMap<string, QuestionTag> | null; error: string | null }
+
 export default function ExtraArticleForm({
+  tenantId,
   main,
   probes = [],
   extraActions,
@@ -49,6 +67,8 @@ export default function ExtraArticleForm({
   writerKey = null,
   locked = false,
 }: {
+  /** 질문별 기회를 불러올 브랜드. */
+  tenantId: string
   /** 본 글 항목 — questionIds와 questionTexts가 짝이다. 본 글이 없는 주(실증만 고를 수 있다)는 null. */
   main: GapAction | null
   /** 이번 주 응답이 있는 실증 질문과 판정(plan.probes). 본 글과 따로 고른다. */
@@ -77,6 +97,26 @@ export default function ExtraArticleForm({
   const [angle, setAngle] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [byOpportunity, setByOpportunity] = useState(false)
+  const [opp, setOpp] = useState<OppState | null>(null)
+
+  useEffect(() => {
+    if (!tenantId) return
+    let alive = true
+    loadQuestionOpportunity(tenantId).then(
+      (r) => {
+        if (alive) setOpp({ tenantId, tags: r ? opportunityTags(r.rows) : null, error: null })
+      },
+      (e: unknown) => {
+        if (alive) setOpp({ tenantId, tags: null, error: e instanceof Error ? e.message : String(e) })
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [tenantId])
+  const current = opp?.tenantId === tenantId ? opp : null
+  const tags = current?.tags && current.tags.size > 0 ? current.tags : null
 
   // 이번 주 id로 맡은 글 — 본 글이 비지 않게 막은 주에는 본 글에도 같은 질문이 남아 있다(gapActions contentActions).
   const takenById = extraTakers(extraActions)
@@ -114,7 +154,7 @@ export default function ExtraArticleForm({
     }
   }
   const takenItems = [...takenByText.values()]
-  const items = [...mainItems, ...takenItems]
+  const items = [...(tags && byOpportunity ? sortByOpportunity(mainItems, tags) : mainItems), ...takenItems]
   const selectable = mainItems.filter((q) => q.takenBy.length === 0)
   // 작성자 배정 기간에는 질문을 고르지 않는다 — 배정이 늦게 와 그 전에 고른 체크가 남아도 세지 않는다(경고 · 단추 글자가 고를 수 없는 체크를 말하지 않게).
   const chosenMain = probePlan ? [] : selectable.filter((q) => q.id !== null && selected.has(q.id))
@@ -149,6 +189,11 @@ export default function ExtraArticleForm({
   const canSubmit = probePlan
     ? !blocked && !busy && !locked && chosenPlan !== null
     : !blocked && !busy && !locked && chosen.length > 0 && nameText.length > 0 && !nameTooLong && !tooLong && !tooMany && !leavesNone
+
+  const pickSuggested = (ids: string[]) => {
+    setMessage(null)
+    setSelected(new Set(ids))
+  }
 
   const toggle = (id: string) => {
     setMessage(null)
@@ -200,6 +245,9 @@ export default function ExtraArticleForm({
         <span className="muted"> · 이번 주 {verdictById.get(q.id) ? VERDICT_WORD[verdictById.get(q.id)!] : '응답 없음(확인 불가)'}</span>
       )}
       {q.takenBy.length > 0 && <span className="muted"> · {takenByLabel(q.takenBy)} 글이 맡음</span>}
+      {!probe && tags?.get(questionTextKey(q.text)) && (
+        <span className="muted"> · {questionTagLabel(tags.get(questionTextKey(q.text))!)}</span>
+      )}
     </span>
   )
 
@@ -287,6 +335,30 @@ export default function ExtraArticleForm({
               </ul>
             </div>
           )}
+          {main && tags && (
+            <div className="brief-bar" style={{ flexWrap: 'wrap' }}>
+              <button type="button" className="ghost" onClick={() => setByOpportunity((v) => !v)} aria-pressed={byOpportunity}>
+                {byOpportunity ? '원래 순서로 보기' : '기회 높은 순으로 보기'}
+              </button>
+              {!probePlan &&
+                SUGGEST_TYPES.map((type) => {
+                  const n = Math.min(SUGGEST_SIZE, suggestCount(mainItems, tags, type))
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      className="ghost"
+                      disabled={n === 0}
+                      onClick={() => pickSuggested(suggestPick(mainItems, tags, type))}
+                      title="체크만 해 둡니다 — 주제 이름을 적고 만드세요"
+                    >
+                      {OPPORTUNITY_TYPE_LABEL[type]} 상위 {n}개 고르기
+                    </button>
+                  )
+                })}
+            </div>
+          )}
+          {main && current?.error && <p className="hint">질문별 기회를 불러오지 못해 꼬리표 없이 보입니다: {current.error}</p>}
           {main && (
             <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 4 }} aria-label="본 글의 이번 주 질문">
               {items.map((q) => itemRow(q))}
