@@ -1533,6 +1533,8 @@ export interface StoredBrief {
   actionId: string
   generatedAt: string
   brief: import('../prompts/b9b-content-brief').ContentBrief
+  /** 설계에 쓴 질문별 근거(데스크톱 앱만) — 근거 없이 만든 브리프 · 예전 기록에는 없다. */
+  hints?: import('./briefHints').BriefHint[]
   reused?: boolean
 }
 export async function loadContentBriefs(tenantId: string): Promise<Record<string, StoredBrief> | null> {

@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { BriefHint } from '../src/lib/briefHints.js';
 import { buildContentBriefPrompt, type ContentBrief, type ContentBriefRequest } from '../src/prompts/b9b-content-brief.js';
 import { PIPELINE_DATA_DIR } from './appPaths.js';
 import { findOverclaims } from './claimGuard.js';
@@ -18,6 +19,8 @@ export interface StoredBrief {
   actionId: string;
   generatedAt: string;
   brief: ContentBrief;
+  /** 설계에 쓴 질문별 근거(src/lib/briefHints.ts) — 화면 「설계에 쓴 근거」. 근거 없이 만든 브리프 · 예전 기록에는 없다. */
+  hints?: BriefHint[];
 }
 type BriefMap = Record<string, StoredBrief>;
 
@@ -102,7 +105,13 @@ export async function generateBrief(
       guardNotes: [...(brief.guardNotes ?? []), ...claims.notes],
     };
   }
-  const stored: StoredBrief = { actionId, generatedAt: new Date().toISOString(), ...(result.model ? { model: result.model } : {}), brief };
+  const stored: StoredBrief = {
+    actionId,
+    generatedAt: new Date().toISOString(),
+    ...(result.model ? { model: result.model } : {}),
+    brief,
+    ...(req.hints?.length ? { hints: req.hints } : {}),
+  };
   const map = await readBriefs(tenantId);
   map[actionId] = stored;
   await writeBriefs(tenantId, map);

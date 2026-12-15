@@ -202,6 +202,7 @@ import { parseUnignoreBody } from '../src/lib/postImport.js';
 import { getRunHistory, MAX_RUN_WEEKS } from './runHistory.js';
 import { previousRunAnswers } from './previousRun.js';
 import { questionOpportunity } from './questionOpportunity.js';
+import { briefHintsFor, orderByHints, type BriefHint } from '../src/lib/briefHints.js';
 import { ContentFixUnreadableError, generateContentFix, readContentFixes } from './contentFix.js';
 import { addExternalPost, ExternalPostsError, getExternalHistory, listExternalPosts, readOtherLedgers, updateExternalPost } from './externalPosts.js';
 import {
@@ -817,6 +818,16 @@ app.post('/api/content-brief/:tenantId', async (req, res) => {
         return;
       }
     }
+    const questionTexts = Array.isArray(b.questionTexts)
+      ? (b.questionTexts as unknown[]).filter((x): x is string => typeof x === 'string')
+      : [];
+    // 질문별 근거(src/lib/briefHints.ts) — 최근 측정의 유형 · 답 형식 · 출처 · 경쟁사. 못 세면 근거 없이 예전처럼 만든다.
+    let hints: BriefHint[] = [];
+    try {
+      hints = briefHintsFor(questionTexts, (await questionOpportunity(store, tenant.tenantId)).rows);
+    } catch (err) {
+      console.warn(`[content-brief] 질문별 근거를 붙이지 못했습니다(${tenant.tenantId}): ${err instanceof Error ? err.message : String(err)}`);
+    }
     const stored = await generateBrief(
       tenant.tenantId,
       actionId,
@@ -830,14 +841,14 @@ app.post('/api/content-brief/:tenantId', async (req, res) => {
           kind,
           title: b.title,
           targetDomain: typeof b.targetDomain === 'string' ? b.targetDomain : undefined,
-          questionTexts: Array.isArray(b.questionTexts)
-            ? (b.questionTexts as unknown[]).filter((x): x is string => typeof x === 'string')
-            : [],
+          // 근거가 있는 질문을 기회 점수 순으로 앞에. 정기진단 보고서가 쓰는 항목 순서(computeGapActions)는 그대로 둔다.
+          questionTexts: orderByHints(questionTexts, hints),
           evidence: typeof b.evidence === 'string' ? b.evidence : '',
           // 추가 글만 보낸다 — 다룰 각도와 이미 쓴 본 글의 제목 · 소제목. 길이를 자르고, 모양이 틀리면 버린다(없이도 브리프는 된다).
           ...briefFocusOf(b.angle, b.avoid),
         },
         language: tenant.questionLanguage,
+        ...(hints.length ? { hints } : {}),
       },
       getWriterClient(),
       getJudgeClient(),

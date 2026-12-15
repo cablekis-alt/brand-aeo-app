@@ -35,6 +35,7 @@ import { contentProgress, postedArticleIds, showsArticle, type ListMode } from '
 import type { PublishStatusRow } from '../lib/publishStatus'
 import type { PublishSettings } from '../lib/publishSettings'
 import { bulkRunsAfter, passForTenant, type BulkKind, type BulkRuns } from '../lib/bulkRun'
+import { briefHintLabel } from '../lib/briefHints'
 import { briefInputOf, draftRequestOf, effectiveDraft, publishMarkdownOf } from '../lib/draftGaps'
 import { aliveExtraArticles, isExtraArticleId, questionTextKey, type ExtraArticle } from '../lib/extraArticles'
 import { draftTitle } from '../lib/markdownFile'
@@ -230,6 +231,22 @@ function BriefPanel({
               <h4>채널 메모</h4>
               <ul>{b.channelNotes.map((x) => <li key={x}>{x}</li>)}</ul>
             </section>
+          )}
+          {stored.hints && stored.hints.length > 0 && (
+            <details className="brief-hints">
+              <summary>
+                설계에 쓴 근거 <span className="muted">(질문 {stored.hints.length}개 · 최근 측정 · 기회 점수 높은 순)</span>
+              </summary>
+              <ul>
+                {stored.hints.map((h) => (
+                  <li key={h.text}>
+                    {h.text}
+                    <br />
+                    <span className="muted">{briefHintLabel(h)}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
           <p className="gap-tally">본문은 쓰지 않습니다. 이 뼈대로 사람이 쓴 글이 인용됩니다 — 사실은 팩트 그래프 밖으로 나가지 않게.</p>
         </div>

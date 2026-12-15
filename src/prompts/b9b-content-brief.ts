@@ -1,3 +1,4 @@
+import { briefHintLabel, type BriefHint } from '../lib/briefHints.js';
 import type { FactGraphNode, PromptMessage, QuestionLanguage } from './types';
 
 /**
@@ -58,6 +59,11 @@ export interface ContentBriefRequest {
   };
   /** 원고 언어. 없으면 한국어. 영어 테넌트(해외 환자 관점)는 'en'. */
   language?: QuestionLanguage;
+  /**
+   * 질문별 근거(src/lib/briefHints.ts) — 최근 측정에서 센 유형 · 답 형식 · 지금 출처 · 함께 나온 경쟁사. 서버가 붙인다.
+   * 없거나 비면 프롬프트가 예전과 한 글자도 다르지 않다(scripts/verify-brief-hints.ts).
+   */
+  hints?: BriefHint[];
 }
 
 export interface BriefAvoid {
@@ -113,7 +119,22 @@ const ENGLISH_BRIEF_RULE = `
    자연스러운 영어로 쓴다. audience·doNotClaim·channelNotes·structure의 answers는 운영자가 읽는 메모라 한국어로 쓴다.
    citableSentences는 각 25단어 이내로 쓴다. 사실 값은 팩트 그래프에 적힌 글자 그대로 옮긴다(번역하지 않는다).`;
 
+/**
+ * 질문별 근거가 있을 때만 붙는 규칙. 근거는 지난 측정에서 AI 답이 실제로 보인 모양이다 — 같은 모양으로 답하는 글이 출처로 뽑힌다.
+ */
+const HINT_RULE = `
+4-4. **"질문별 근거"가 붙은 질문은 그 근거에 맞춰 설계한다.** 근거는 최근 측정에서 AI 답이 보인 모양이다.
+   - 답 형식에 「표」가 있으면 그 질문은 비교표(format "table") 절로 답한다. 「절차」면 순서 목록(format "list") 절로 답한다.
+   - 답 형식에 「금액」 · 「날짜」가 있으면 그 사실을 팩트 그래프에서 찾아 mustIncludeFacts에 넣는다. 없으면 doNotClaim에
+     "확인 필요: <무엇>"으로 적는다(규칙 1).
+   - 브랜드가 나오는 절의 첫 문장은 브랜드 이름을 주어로 쓴다 — AI가 그 문장을 가져갈 때 이름이 함께 간다. 브랜드가 나오는
+     자리는 규칙 4-1 · 4-2를 그대로 따른다.
+   - 「경쟁사 자리」 질문에는 독자가 업체들을 같은 기준으로 견줄 수 있는 기준표 절을 둔다. 경쟁사 이름 · 수치는 쓰지 않는다(규칙 4-3).
+   - 「이미 불림」 질문은 지금 답을 지키는 정도로만 다룬다 — 사실을 최신으로 맞추고, 그 질문만을 위한 절을 늘리지 않는다.
+   - 근거 줄의 점수 · 도메인 · 경쟁사 이름은 출력에 옮기지 않는다.`;
+
 export function buildContentBriefPrompt(req: ContentBriefRequest): PromptMessage {
+  const hints = req.hints ?? [];
   const facts = req.factGraph.length
     ? req.factGraph.map((f) => `- [${f.type}] ${f.claim}: ${f.value}`).join('\n')
     : '- (등록된 사실 없음)';
@@ -143,7 +164,7 @@ export function buildContentBriefPrompt(req: ContentBriefRequest): PromptMessage
    일반론부터 꺼내는 것은 나쁜 글이다. 이때는 4-1을 적용하지 않는다.
 4-3. **브랜드가 확인해 줄 수 없는 바깥 수치가 있어야 쓸 수 있는 절은 만들지 않는다** — 시장 통계 · 업계 평균 가격 ·
    공공기관이나 지자체가 정하는 기준 · 다른 업체의 수치. 그런 주제는 "고르는 기준" · "확인할 항목"처럼 독자가 직접
-   확인하는 방법으로 바꾼다. doNotClaim에도 그런 바깥 수치는 넣지 않는다 — 브랜드에 물어 채울 수 없는 자리가 된다.
+   확인하는 방법으로 바꾼다. doNotClaim에도 그런 바깥 수치는 넣지 않는다 — 브랜드에 물어 채울 수 없는 자리가 된다.${hints.length ? HINT_RULE : ''}
 5. 출력은 아래 JSON 하나만. 설명·마크다운·코드블록 금지.
 
 JSON 스키마:
@@ -173,6 +194,9 @@ titles는 2~3개, citableSentences는 3~5개(각 60자 이내), channelNotes는 
       ? `\n\n이미 쓴 본 글(겹치지 않게): ${avoidTitle ? `「${avoidTitle}」` : '(제목 없음)'}
 ${avoidHeadings.length ? '아래 소제목과 같은 절을 만들지 말고' : '본 글과 같은 절을 만들지 말고'}, 이 글의 질문을 더 깊게 다룬다.${avoidHeadings.map((h) => `\n- ${h}`).join('')}`
       : '';
+  const hintBlock = hints.length
+    ? `\n\n질문별 근거(최근 측정 — 기회 점수 높은 순):\n${hints.map((h) => `- ${h.text}\n  → ${briefHintLabel(h)}`).join('\n')}`
+    : '';
   const user = `브랜드: ${req.brandName} (${req.industry} · ${req.region})
 경쟁사: ${req.competitorNames.join(', ') || '(없음)'}
 ${kindLine}
@@ -180,7 +204,7 @@ ${kindLine}
 왜 이 항목이 나왔나: ${req.action.evidence}${angleLine}
 
 이 글이 답해야 할 질문(AI가 이 출처를 꺼낸 질문 / 우리가 밀린 질문):
-${req.action.questionTexts.map((q) => `- ${q}`).join('\n') || '- (질문 없음 — 채널 특성만으로 기획)'}${avoidBlock}
+${req.action.questionTexts.map((q) => `- ${q}`).join('\n') || '- (질문 없음 — 채널 특성만으로 기획)'}${hintBlock}${avoidBlock}
 
 팩트 그래프(이 사실만 쓸 수 있다):
 ${facts}`;
