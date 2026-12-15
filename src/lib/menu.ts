@@ -53,6 +53,8 @@ export const MENU: MenuGroup[] = [
     items: [
       { label: '경쟁 순위', to: '/ranking', icon: 'ranking' },
       { label: '인용 갭 분석', to: '/citation-gap', icon: 'citation' },
+      // 이름 없는 질문마다 어떤 글을 쓰면 AI가 우리를 근거로 쓰고 이름까지 부를지 — 점수 · 유형(2026-12-15, src/pages/QuestionOpportunity.tsx).
+      { label: '질문별 기회', to: '/question-opportunity', icon: 'gap' },
       { label: '브랜드 종합 진단', to: '/diagnosis', icon: 'diagnosis' },
     ],
   },

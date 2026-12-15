@@ -14,7 +14,7 @@ const checks: [string, boolean][] = []
 const ok = (label: string, cond: boolean) => checks.push([label, cond])
 
 const LOCKED = ['/gap-actions', '/content-library', '/publish-status', '/site-diagnosis', '/report', '/measure-tenant', '/measure-status', '/google-aio', '/naver-aib', '/ai-referrals', '/brand-facts', '/questions', '/brand-onboarding']
-const OPEN = ['/brands', '/', '/answers', '/ranking', '/citation-gap', '/diagnosis', '/performance', '/question-winloss', '/gap-analysis', '/sentiment', '/citations', '/citation-sources', '/eeat', '/competitor-trends']
+const OPEN = ['/brands', '/', '/answers', '/ranking', '/citation-gap', '/question-opportunity', '/diagnosis', '/performance', '/question-winloss', '/gap-analysis', '/sentiment', '/citations', '/citation-sources', '/eeat', '/competitor-trends']
 
 for (const p of LOCKED) ok(`잠김: ${p}`, isCustomerOnlyPath(p))
 for (const p of OPEN) ok(`열림: ${p}`, !isCustomerOnlyPath(p))

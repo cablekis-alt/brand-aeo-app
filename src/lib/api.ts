@@ -1,3 +1,4 @@
+import type { OpportunityRow } from './questionOpportunity'
 import demoScorecards from '../data/demo-scorecards.json'
 import { noteDataSource } from './dataSource'
 import type { Engine, MarketScope, QuestionProfile } from '../prompts/types'
@@ -787,6 +788,31 @@ export async function loadPreviousRun(tenantId: string, weekOf: string): Promise
   const body = (await res.json().catch(() => null)) as (PreviousRunResult & { error?: string }) | null
   if (res.status === 404 && !body?.error?.startsWith('tenant not found')) return null
   if (!res.ok || !body || !('previous' in body)) throw new Error(body?.error || `직전 측정 기록을 읽지 못했습니다 (HTTP ${res.status})`)
+  return body
+}
+
+/** 질문별 기회 점수 응답 — server/questionOpportunity.ts QuestionOpportunityResult와 같은 모양. */
+export interface QuestionOpportunityResult {
+  tenantId: string
+  bankVersion: string | null
+  weeks: string[]
+  runs: { weekOf: string; runId: string | null; at: string | null; answers: number }[]
+  formatWeek: string | null
+  rows: OpportunityRow[]
+  issues: string[]
+}
+
+/** 질문별 기회 점수 읽기. null은 이 환경에 기능이 없다(웹 — 라우트 404). 그 밖의 실패는 이유와 함께 throw한다. */
+export async function loadQuestionOpportunity(tenantId: string): Promise<QuestionOpportunityResult | null> {
+  let res: Response
+  try {
+    res = await fetch(`/api/question-opportunity/${encodeURIComponent(tenantId)}`)
+  } catch (err) {
+    throw new Error(`앱 서버에 닿지 못했습니다: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
+  }
+  const body = (await res.json().catch(() => null)) as (QuestionOpportunityResult & { error?: string }) | null
+  if (res.status === 404 && !body?.error?.startsWith('tenant not found')) return null
+  if (!res.ok || !body || !Array.isArray(body.rows)) throw new Error(body?.error || `질문별 기회 점수를 읽지 못했습니다 (HTTP ${res.status})`)
   return body
 }
 

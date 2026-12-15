@@ -21,6 +21,7 @@ import Performance from './pages/Performance'
 import BrandFacts from './pages/BrandFacts'
 import QuestionBank from './pages/QuestionBank'
 import QuestionWinLoss from './pages/QuestionWinLoss'
+import QuestionOpportunity from './pages/QuestionOpportunity'
 import ContentLibrary from './pages/ContentLibrary'
 import GapActions from './pages/GapActions'
 import GapAnalysis from './pages/GapAnalysis'
@@ -51,6 +52,7 @@ export default function App() {
             <Route path="citations" element={<Citations />} />
             <Route path="citation-sources" element={<CitationSources />} />
             <Route path="citation-gap" element={<CitationGap />} />
+            <Route path="question-opportunity" element={<QuestionOpportunity />} />
             <Route path="eeat" element={<Eeat />} />
             <Route path="performance" element={<Performance />} />
             <Route path="ranking" element={<Ranking />} />

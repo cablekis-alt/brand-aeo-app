@@ -201,6 +201,7 @@ import { IGNORED_MAX, IgnoredListError, listIgnored, unignoreUrls } from './post
 import { parseUnignoreBody } from '../src/lib/postImport.js';
 import { getRunHistory, MAX_RUN_WEEKS } from './runHistory.js';
 import { previousRunAnswers } from './previousRun.js';
+import { questionOpportunity } from './questionOpportunity.js';
 import { addExternalPost, ExternalPostsError, getExternalHistory, listExternalPosts, readOtherLedgers, updateExternalPost } from './externalPosts.js';
 import {
   addPublishedPost,
@@ -2787,6 +2788,21 @@ app.get('/api/previous-run/:tenantId/:weekOf', async (req, res) => {
   try {
     res.json(await previousRunAnswers(store, tenant.tenantId, req.params.weekOf));
   } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// 질문별 기회 점수(server/questionOpportunity.ts) — 최근 4주 · 마지막 판 회차의 판정으로 이름 없는 질문마다 점수 · 유형. Express 전용(웹은 404 → 화면이 숨긴다).
+app.get('/api/question-opportunity/:tenantId', async (req, res) => {
+  const tenant = await findTenant(req.params.tenantId);
+  if (!tenant) {
+    res.status(404).json({ error: `tenant not found: ${req.params.tenantId}` });
+    return;
+  }
+  try {
+    res.json(await questionOpportunity(store, tenant.tenantId));
+  } catch (err) {
+    console.error(`[question-opportunity] ${tenant.tenantId}:`, err);
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
