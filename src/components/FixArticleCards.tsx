@@ -237,10 +237,11 @@ export default function FixArticleCards({ tenantId, locked = false }: { tenantId
   const shown = showAll ? targets : targets.slice(0, FIRST_CARDS)
 
   return (
-    <section>
-      <h3 className="step-head">
-        고칠 글 <span className="muted">— AI가 출처로 썼는데 우리 이름은 안 나온 우리 글 {targets.length}편</span>
-      </h3>
+    // 첫 화면에 두되 기본은 접는다(2026-12-18 사용자 요청) — 카드가 길어 올리기 목록을 밀어낸다. 몇 편인지는 접힌 줄에서 보인다.
+    <details className="gap-more">
+      <summary>
+        <b>고칠 글</b> <span className="muted">— AI가 출처로 썼는데 우리 이름은 안 나온 우리 글 {targets.length}편</span>
+      </summary>
       <p className="hint" style={{ marginTop: 0 }}>
         새 글을 쓰기보다, 이미 근거로 쓰이는 글의 <b>제목과 첫 문장에 브랜드 이름을 주어로</b> 넣는 편이 빠릅니다. 최근 4주 측정의 「이름 붙이기」
         질문에서 모았습니다 — 점수와 질문 전체는 <Link to="/question-opportunity">질문별 기회</Link>에 있습니다.
@@ -354,6 +355,6 @@ export default function FixArticleCards({ tenantId, locked = false }: { tenantId
           </div>
         </>
       )}
-    </section>
+    </details>
   )
 }
